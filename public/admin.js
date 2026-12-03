@@ -1,0 +1,213 @@
+import { screen, notice, el, button, run, request } from './shared.js';
+const staff = (action,body) => request('staff',action,body);
+const nav = document.querySelector('#navigation');
+const logout = document.querySelector('#logout');
+let role;
+
+function field(label,name,type='text',options) {
+  const wrapper = el('label',label);
+  const input = options ? el('select',null,{name,required:''})
+    : type === 'textarea' ? el('textarea',null,{name,required:''})
+    : el('input',null,{name,type,required:''});
+  if (options) for (const [value,text] of options) input.append(el('option',text,{value}));
+  if (type === 'checkbox') input.required = false;
+  wrapper.append(input);
+  return wrapper;
+}
+
+function form(title,fields,label,save) {
+  const node = el('form',null,{class:'card'});
+  const submit = el('button',label,{type:'submit'});
+  node.append(el('h2',title),...fields,submit);
+  node.addEventListener('submit',event => {
+    event.preventDefault();
+    run(submit,() => save(Object.fromEntries(new FormData(node))));
+  });
+  return node;
+}
+
+function replace(...nodes) { screen.replaceChildren(...nodes); }
+function format(date) { return date ? new Date(date).toLocaleString() : '—'; }
+function table(columns, rows) {
+  const wrap = el('div',null,{class:'table-scroll card'});
+  const grid = el('table');
+  const head = grid.createTHead().insertRow();
+  columns.forEach(name => head.append(el('th',name,{scope:'col'})));
+  const body = grid.createTBody();
+  rows.forEach(values => {
+    const row = body.insertRow();
+    values.forEach(value => row.insertCell().append(value instanceof Node ? value : String(value ?? '—')));
+  });
+  wrap.append(grid);
+  return wrap;
+}
+
+function login() {
+  nav.replaceChildren();
+  logout.hidden = true;
+  replace(form('Staff sign-in',[field('Work email','email','email'),field('Password','password','password')],
+    'Sign in',async data => renderQueue(await staff('login',data))));
+}
+
+function renderQueue(data) {
+  role = data.role;
+  logout.hidden = false;
+  nav.replaceChildren(button('Hiring queue',queue,{class:'secondary'}));
+  if (role === 'admin') nav.append(button('Assessment builder',builder,{class:'secondary'}),
+    button('Staff access',access,{class:'secondary'}),button('Audit log',audit,{class:'secondary'}));
+  const filters = el('section',null,{class:'card'});
+  const lookup = field('Filter by name, email, or role','search','search');
+  const status = field('Status','status','text',[['','All statuses'],
+    ...[...new Set(data.applications.map(app => app.status))].sort().map(value => [value,value])]);
+  filters.append(lookup,status);
+  const results = el('div');
+  function draw() {
+    const term = lookup.querySelector('input').value.trim().toLowerCase();
+    const selected = status.querySelector('select').value;
+    const apps = data.applications.filter(app => (!selected || app.status === selected)
+      && (app.name + ' ' + app.email + ' ' + app.role).toLowerCase().includes(term));
+    results.replaceChildren(apps.length ? table(['Candidate','Role','Status','Created'],apps.map(app => [
+      button(app.name + (app.is_test ? ' (test)' : ''),() => detail(app.id),{class:'secondary'}),
+      app.role,app.status,format(app.created_at)
+    ])) : el('p','No applications match.'));
+  }
+  filters.addEventListener('input',draw);
+  draw();
+  replace(filters,results);
+  if (role !== 'reviewer') screen.append(form('New application',[
+    field('Candidate name','name'),field('Candidate email','email','email'),
+    field('Role','role'),field('Dummy candidate','test','checkbox')
+  ],'Create application',async data => detail((await staff('create',{...data,test:data.test==='on'})).id)));
+}
+
+async function queue() {
+  try { renderQueue(await staff('queue')); }
+  catch (error) { if (error.status === 401 || error.status === 403) login(); else throw error; }
+}
+
+async function detail(id, link) {
+  const data = await staff('detail',{application:id});
+  const intro = el('section',null,{class:'card'});
+  intro.append(el('h2',data.name + (data.application.is_test ? ' (test)' : '')),
+    el('p',data.email + ' · ' + data.role));
+  if (link) {
+    const invite = field('Invitation link','invite_link');
+    const input = invite.querySelector('input');
+    input.value = link;
+    input.readOnly = true;
+    intro.append(invite,button('Copy link',async () => {
+      await navigator.clipboard.writeText(link); notice.textContent='Invite link copied.';
+    }));
+  }
+  const nodes = [intro];
+  for (const item of data.invites) {
+    const card = el('section',null,{class:'card'});
+    card.append(el('h3',item.submitted ? 'Submitted attempt' : item.revoked ? 'Revoked invite' : item.started ? 'In progress' : 'Invitation'),
+      el('p','Issued ' + format(item.created) + ' · Expires ' + format(item.expires)));
+    if (item.retakeReason) card.append(el('p','Retake reason: ' + item.retakeReason));
+    if (item.result) {
+      const score = item.result;
+      card.append(el('p','Objective score: ' + score.correct + ' / ' + score.possible),
+        el('p','DISC response counts: ' + Object.entries(score.disc).map(([k,v]) => k + ' ' + v).join(' · ')));
+      if (item.sections?.length) card.append(table(['Section','Objective score'],item.sections.map(section => [
+        section.title,section.possible == null ? 'DISC profile' : section.correct + ' / ' + section.possible
+      ])));
+      const responses = el('details');
+      responses.append(el('summary','Submitted answers'));
+      for (const {prompt,answer} of item.answers ?? []) responses.append(el('p',prompt + ' — ' + answer));
+      card.append(responses);
+    } else if (!item.revoked && role !== 'reviewer') {
+      card.append(button('Revoke invite',async () => {
+        await staff('revoke',{application:id,invite:item.id}); await detail(id);
+      },{class:'secondary'}));
+    }
+    nodes.push(card);
+  }
+  if (data.reviews.length) nodes.push(table(['Decision','Rationale','Recorded'],data.reviews.map(review=>[
+    review.decision,review.rationale,format(review.created_at)
+  ])));
+  if (role !== 'recruiter') {
+    const attempts = data.invites.filter(item => item.result);
+    if (attempts.length) nodes.push(form('Record decision',[
+      field('Attempt','pick','text',attempts.map(item=>[item.attempt + ':' + item.result.revision,format(item.submitted)])),
+      field('Decision','decision','text',[['advance','Advance'],['hold','Hold'],['decline','Decline']]),
+      field('Rationale','rationale','textarea')
+    ],'Save decision',async values => {
+      const [attempt,revision] = values.pick.split(':');
+      await staff('review',{...values,attempt,revision,application:id}); await detail(id);
+    }));
+  }
+  if (role !== 'reviewer') {
+    const [versions,people] = await Promise.all([staff('versions'),staff('staff')]);
+    const available = versions.items.filter(v => v.published && v.test===data.application.is_test);
+    if (available.length) {
+      const reason = field('Retake reason (required after an attempt)','reason');
+      reason.querySelector('input').required = data.invites.some(item => item.attempt);
+      nodes.push(form('Generate invitation',[
+        field('Published assessment','version','text',available.map(v=>[v.id,v.name + ' v' + v.version])),reason
+      ],'Generate link',async values => {
+        const invite = await staff('invite',{...values,application:id}); await detail(id,invite.link);
+      }));
+    } else {
+      nodes.push(el('p','Publish an assessment version for this application type to generate an invite.'));
+    }
+    const reviewers = people.items.filter(p => p.active && ['admin','reviewer'].includes(p.role));
+    if (reviewers.length) {
+      const picker = field('Reviewer','reviewer','text',reviewers.map(p=>[p.id,p.email]));
+      if (data.application.reviewer_id) picker.querySelector('select').value = data.application.reviewer_id;
+      nodes.push(form('Assign reviewer',[picker],'Assign',async values=>{
+        await staff('assign',{...values,application:id}); await detail(id);
+      }));
+    }
+  }
+  replace(...nodes);
+}
+
+const sample = [{position:1,title:'Aptitude',seconds:900,kind:'objective',questions:[
+  {position:1,prompt:'Replace this practice prompt before publishing.',options:['Option A','Option B'],correct:0}
+]}];
+async function builder() {
+  const {items} = await staff('versions');
+  const drafts = items.filter(item=>!item.published);
+  const content = field('Sections and questions (JSON)','content','textarea');
+  content.querySelector('textarea').value = JSON.stringify(sample,null,2);
+  const draft = form('Create a draft version',[field('Assessment name','name'),field('Dummy assessment','test','checkbox'),content],
+    'Save draft',async data => {
+      let sections;
+      try { sections=JSON.parse(data.content); } catch { throw new Error('Enter valid JSON.'); }
+      if (!Array.isArray(sections) || !sections.length) throw new Error('Enter at least one section.');
+      await staff('draft',{name:data.name,test:data.test==='on',sections}); await builder();
+    });
+  const instructions = el('p','Use kind "objective" with a zero-based correct index. For kind "disc", replace correct with a traits array matching the options. Use unique positions within each section and assessment.');
+  draft.insertBefore(instructions,content);
+  const list = table(['Assessment','Version','Type','Status'],items.map(item=>[
+    item.name,item.version,item.test ? 'Dummy' : 'Live',item.published ? 'Published ' + format(item.published) : 'Draft'
+  ]));
+  const nodes = [list,draft];
+  if (drafts.length) nodes.push(form('Publish a version',[
+    field('Draft','version','text',drafts.map(item=>[item.id,item.name + ' v' + item.version])),
+    el('p','Publishing freezes the questions and scoring rules for this version.')
+  ],'Publish',async data=>{
+    await staff('publish',data); await builder();
+  }));
+  replace(...nodes);
+}
+
+async function access() {
+  const {items} = await staff('staff');
+  replace(table(['Account','Role','Access'],items.map(item=>[item.email,item.role,item.active ? 'Active' : 'Disabled'])),
+    form('Update existing staff account',[field('Supabase Auth email','email','email'),
+      field('Role','role','text',['reviewer','recruiter','admin'].map(value=>[value,value])),
+      field('Access','active','text',[['true','Active'],['false','Disabled']])],
+    'Save access',async data=>{ await staff('access',data); await access(); }));
+}
+
+async function audit() {
+  const {items} = await staff('audit');
+  replace(table(['Event','Time','Actor ID','Record ID'],items.map(item=>[
+    item.action,format(item.created_at),item.actor,item.subject
+  ])));
+}
+
+logout.addEventListener('click',() => run(logout,async () => { await staff('logout'); login(); }));
+queue().catch(error => { notice.textContent=error.message; login(); });
