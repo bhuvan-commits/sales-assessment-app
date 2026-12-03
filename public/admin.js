@@ -1,5 +1,4 @@
 import { screen, notice, el, button, run, request } from './shared.js';
-import { hiringWorkflow } from './hiring.js';
 const staff = (action,body) => request('staff',action,body);
 const nav = document.querySelector('#navigation');
 const logout = document.querySelector('#logout');
@@ -29,7 +28,6 @@ function form(title,fields,label,save) {
 
 function replace(...nodes) { screen.replaceChildren(...nodes); }
 function format(date) { return date ? new Date(date).toLocaleString() : '—'; }
-const hiring=hiringWorkflow({staff,field,form,replace,format,table});
 function table(columns, rows) {
   const wrap = el('div',null,{class:'table-scroll card'});
   const grid = el('table');
@@ -47,21 +45,16 @@ function table(columns, rows) {
 function login() {
   nav.replaceChildren();
   logout.hidden = true;
-  const signIn = el('section',null,{class:'card'});
-  signIn.append(el('h2','Staff sign-in'),el('p','Use your Client First Google Workspace account.'),button('Continue with Google',async () => {
-    const {redirect} = await staff('google-start');
-    location.assign(redirect);
-  }));
-  replace(signIn);
+  replace(form('Staff sign-in',[field('Work email','email','email'),field('Password','password','password')],
+    'Sign in',async data => renderQueue(await staff('login',data))));
 }
 
 function renderQueue(data) {
   role = data.role;
   logout.hidden = false;
   nav.replaceChildren(button('Hiring queue',queue,{class:'secondary'}));
-  if (role !== 'reviewer') nav.append(button('Job postings',hiring.jobs,{class:'secondary'}));
   if (role === 'admin') nav.append(button('Assessment builder',builder,{class:'secondary'}),
-    button('Audit log',audit,{class:'secondary'}));
+    button('Staff access',access,{class:'secondary'}),button('Audit log',audit,{class:'secondary'}));
   const filters = el('section',null,{class:'card'});
   const lookup = field('Filter by name, email, or role','search','search');
   const status = field('Status','status','text',[['','All statuses'],
@@ -74,14 +67,17 @@ function renderQueue(data) {
     const apps = data.applications.filter(app => (!selected || app.status === selected)
       && (app.name + ' ' + app.email + ' ' + app.role).toLowerCase().includes(term));
     results.replaceChildren(apps.length ? table(['Candidate','Role','Status','Created'],apps.map(app => [
-      button(app.name + (app.is_test ? ' (test)' : ''),() => app.posting ? hiring.detail(app.id) : detail(app.id),{class:'secondary'}),
+      button(app.name + (app.is_test ? ' (test)' : ''),() => detail(app.id),{class:'secondary'}),
       app.role,app.status,format(app.created_at)
     ])) : el('p','No applications match.'));
   }
   filters.addEventListener('input',draw);
   draw();
   replace(filters,results);
-  if (role !== 'reviewer') screen.append(button('Create application from job posting',hiring.jobs));
+  if (role !== 'reviewer') screen.append(form('New application',[
+    field('Candidate name','name'),field('Candidate email','email','email'),
+    field('Role','role'),field('Dummy candidate','test','checkbox')
+  ],'Create application',async data => detail((await staff('create',{...data,test:data.test==='on'})).id)));
 }
 
 async function queue() {
@@ -122,6 +118,7 @@ async function detail(id, link) {
       card.append(responses);
     } else if (!item.revoked && role !== 'reviewer') {
       card.append(button('Revoke invite',async () => {
+        if (!confirm('Revoke candidate access for this invite?')) return;
         await staff('revoke',{application:id,invite:item.id}); await detail(id);
       },{class:'secondary'}));
     }
@@ -180,6 +177,8 @@ async function builder() {
       let sections;
       try { sections=JSON.parse(data.content); } catch { throw new Error('Enter valid JSON.'); }
       if (!Array.isArray(sections) || !sections.length) throw new Error('Enter at least one section.');
+      const summary = sections.map(s=>s.title + ': ' + (s.questions?.length ?? 0) + ' questions').join('\n');
+      if (!confirm('Save this draft?\n' + summary)) return;
       await staff('draft',{name:data.name,test:data.test==='on',sections}); await builder();
     });
   const instructions = el('p','Use kind "objective" with a zero-based correct index. For kind "disc", replace correct with a traits array matching the options. Use unique positions within each section and assessment.');
@@ -189,12 +188,21 @@ async function builder() {
   ]));
   const nodes = [list,draft];
   if (drafts.length) nodes.push(form('Publish a version',[
-    field('Draft','version','text',drafts.map(item=>[item.id,item.name + ' v' + item.version])),
-    el('p','Publishing freezes the questions and scoring rules for this version.')
+    field('Draft','version','text',drafts.map(item=>[item.id,item.name + ' v' + item.version]))
   ],'Publish',async data=>{
+    if (!confirm('Publish this draft and freeze its questions and scoring rules?')) return;
     await staff('publish',data); await builder();
   }));
   replace(...nodes);
+}
+
+async function access() {
+  const {items} = await staff('staff');
+  replace(table(['Account','Role','Access'],items.map(item=>[item.email,item.role,item.active ? 'Active' : 'Disabled'])),
+    form('Update existing staff account',[field('Supabase Auth email','email','email'),
+      field('Role','role','text',['reviewer','recruiter','admin'].map(value=>[value,value])),
+      field('Access','active','text',[['true','Active'],['false','Disabled']])],
+    'Save access',async data=>{ await staff('access',data); await access(); }));
 }
 
 async function audit() {
@@ -205,19 +213,4 @@ async function audit() {
 }
 
 logout.addEventListener('click',() => run(logout,async () => { await staff('logout'); login(); }));
-const callback = new URLSearchParams(location.search);
-if (callback.has('code') || callback.has('error')) {
-  history.replaceState(null,'','/admin');
-  const code = callback.get('code');
-  if (code) {
-    staff('google-complete',{code}).then(renderQueue).catch(error => {
-      login();
-      notice.textContent=error.message;
-    });
-  } else {
-    login();
-    notice.textContent='Google sign-in could not be completed. Please try again.';
-  }
-} else {
-  queue().catch(error => { notice.textContent=error.message; login(); });
-}
+queue().catch(error => { notice.textContent=error.message; login(); });
