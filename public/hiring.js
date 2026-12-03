@@ -2,6 +2,11 @@ import { el, button, notice } from './shared.js';
 
 const orderedLabels = { name:'Candidate name',phone:'Mobile',location:'Location',experience:'Relevant experience',
   notice:'Notice period',licence:'Valid driving licence',dob:'Date of birth',gender:'Gender',marital:'Marital status' };
+export const interviewStatuses = {
+  interviewing:'With interviewer',
+  hr_review:'Ready for HR review',
+  closed:'Closed'
+};
 
 function wholeYears(date) {
   const [year,month,day]=date.split('-').map(Number);
@@ -10,7 +15,7 @@ function wholeYears(date) {
   return today.getFullYear()-year-Number(birthdayPending);
 }
 
-export function hiringWorkflow({staff,field,form,replace,format,table}) {
+export function hiringWorkflow({staff,field,form,replace,format,table,refreshHandoffs}) {
   async function jobs() {
     const [postings,versions] = await Promise.all([staff('jobs'),staff('job-versions')]);
     const jobForm = form('Create job posting',[
@@ -49,8 +54,11 @@ export function hiringWorkflow({staff,field,form,replace,format,table}) {
 
   async function detail(id, link) {
     const data=await staff('job-detail',{application:id});
+    const closed=data.interviewStatus==='closed';
     const intro=el('section',null,{class:'card'});
     intro.append(el('h2',data.name+(data.test?' (test)':'')),el('p',data.email+' · '+data.title),el('p',data.summary));
+    if (data.interviewStatus) intro.append(el('p',interviewStatuses[data.interviewStatus]));
+    if (data.closeReason) intro.append(el('p','Closure reason: '+data.closeReason));
     if (link) {
       const output=field('Candidate invitation link','link');
       const input=output.querySelector('input');
@@ -96,25 +104,27 @@ export function hiringWorkflow({staff,field,form,replace,format,table}) {
         card.append(el('p','Browser events: '+a.focusEvents.tabHidden+' tab hidden, '+a.focusEvents.fullscreenExit+
           ' fullscreen exits. These counts do not establish why the browser lost focus.'));
       }
-      if (!a.revoked && !a.submitted && data.canManage) {
+      if (!closed && !a.revoked && !a.submitted && data.canManage) {
         const action=button('Revoke invitation',async()=>{await staff('revoke',{application:id,invite:a.invite});await detail(id);},
           {class:'secondary'});
         card.append(action);
       }
       if (a.feedback.length) card.append(table(['Reviewer','Role','Recommendation','Written feedback'],
         a.feedback.map(f=>[f.email,f.duty==='hr'?'HR':'Interviewer',f.recommendation.toUpperCase(),f.notes])));
-      if (a.submitted) {
+      if (a.submitted && !closed) {
         for (const duty of data.duties) card.append(form(duty==='hr'?'HR feedback':'Interviewer feedback',[
           field('Recommendation','recommendation','text',[['','Select Yes or No'],['yes','Yes'],['no','No']]),
           field('Written assessment','notes','textarea')
         ],'Save feedback',async values=>{
-          await staff('job-feedback',{...values,application:id,attempt:a.id,duty});
+          const saved=await staff('job-feedback',{...values,application:id,attempt:a.id,duty});
           await detail(id);
+          if (saved.returnedToHr) notice.textContent='Feedback saved. The candidate is back in the HR queue.';
+          refreshHandoffs();
         }));
       }
       nodes.push(card);
     }
-    if (data.canManage) {
+    if (data.canManage && !closed) {
       const reason=field('Retake reason','reason');
       reason.querySelector('input').required=data.attempts.some(a=>a.id);
       nodes.push(form('Send an assessment invitation',[reason],'Generate candidate link',async values=>{
@@ -127,12 +137,22 @@ export function hiringWorkflow({staff,field,form,replace,format,table}) {
       ],'Assign interviewer',async values=>{
         await staff('job-assign',{...values,application:id});
         await detail(id);
+        refreshHandoffs();
       }));
       nodes.push(form('Assign by Workspace email',[
         field('Interviewer’s primary Client First email','email','email')
       ],'Assign by email',async values=>{
         await staff('job-assign-email',{...values,application:id});
         await detail(id);
+        refreshHandoffs();
+      }));
+      if (data.canClose) nodes.push(form('Close hiring process',[
+        el('p','This ends further assignments and feedback for this candidate. Submitted results stay on record.'),
+        field('Reason for closing','reason','textarea')
+      ],'Close process',async values=>{
+        await staff('job-close',{...values,application:id});
+        await detail(id);
+        refreshHandoffs();
       }));
     }
     replace(...nodes);
