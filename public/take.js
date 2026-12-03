@@ -4,6 +4,18 @@ let clock;
 let activeMonitored=false;
 let hasFullscreen=false;
 const candidate = (action, body) => request('candidate',action,body);
+const progress = document.querySelector('#candidate-progress');
+
+function showStage(state) {
+  document.body.dataset.stage = state;
+  const current = {profile:0,'external-disc':1,between:2,active:2,ready:2,submitted:3}[state];
+  progress.hidden = current === undefined || state === 'active';
+  for (const [index, item] of [...progress.children].entries()) {
+    item.classList.toggle('step-complete', index < current);
+    if (index === current) item.setAttribute('aria-current','step');
+    else item.removeAttribute('aria-current');
+  }
+}
 
 function event(kind) {
   if (!activeMonitored) return;
@@ -28,6 +40,7 @@ function enterFullscreen() {
 
 function render(data) {
   clearInterval(clock);
+  showStage(data.state);
   const wasMonitored=activeMonitored;
   activeMonitored=data.state==='active' && data.monitored===true;
   hasFullscreen=activeMonitored && !!document.fullscreenElement;
@@ -35,8 +48,9 @@ function render(data) {
   screen.replaceChildren();
   if (renderIntake(data,candidate,render)) return;
   if (data.state === 'submitted') {
-    screen.append(el('h2','Assessment submitted'),el('p','Your responses have been sent to the hiring team.'),
-      el('p','Receipt ' + data.receipt));
+    screen.append(el('h2','Assessment submitted'),
+      el('p','Thank you for completing your assessment. The Client First Capital hiring team has received your responses.'),
+      el('p','Receipt ' + data.receipt,{class:'receipt'}));
   } else if (data.state === 'ready') {
     screen.append(el('h2','Ready to submit'),el('p','All sections are complete. Submit to send your answers.'),
       button('Submit assessment',async () => render(await candidate('submit'))));
@@ -102,6 +116,11 @@ function render(data) {
 }
 
 const token = location.hash.slice(1);
+if (token) screen.replaceChildren(el('p','Opening your assessment…'));
 candidate(token ? 'redeem' : 'state',token ? { token } : {})
   .then(data => { if (token) history.replaceState(null,'','/take'); render(data); })
-  .catch(error => { notice.textContent = error.message; });
+  .catch(error => {
+    notice.textContent = error.message;
+    screen.replaceChildren(el('h2','Access your assessment'),
+      el('p','Use the full invitation link from your recruiter. If the link has expired, ask your recruiter for a new one.'));
+  });

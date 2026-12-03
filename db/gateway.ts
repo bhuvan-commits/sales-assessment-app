@@ -16,7 +16,7 @@ Deno.serve(async request => {
   if (different !== 0 || tokenDigest.length !== 64) return response({error:'Unauthorized'},401);
   try {
     const raw = await request.text();
-    if (raw.length > 1_620_000) return response({error:'Request too large'},413);
+    if (raw.length > 190_000) return response({error:'Request too large'},413);
     const {functionName,parameters} = JSON.parse(raw);
     if (!rpcNames.has(functionName)) return response({error:'Unknown action'},404);
     const keys = JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') ?? '{}');

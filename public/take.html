@@ -3,6 +3,39 @@
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Take the assessment | Client First Capital</title><link rel="stylesheet" href="/styles.css">
 <script type="module" src="/take.js"></script></head>
-<body><header><a href="/">Client First Capital</a></header>
-<main><h1>Sales assessment</h1><p id="notice" role="status"></p><section id="screen" class="card"></section></main></body>
+<body class="candidate-page" data-stage="waiting">
+<a class="skip-link" href="#content">Skip to assessment</a>
+<header class="site-header">
+  <a class="brand" href="/" aria-label="Client First Capital candidate portal">
+    <img src="/assets/client-first-logo.jpg" width="640" height="183" alt="Client First Capital">
+  </a>
+  <span class="header-label">Candidate assessment</span>
+</header>
+<main id="content" class="candidate-main">
+  <section class="candidate-heading" aria-labelledby="candidate-title">
+    <p class="eyebrow">Client First Capital Careers</p>
+    <h1 id="candidate-title">Sales assessment</h1>
+    <p class="candidate-intro">Thank you for applying. Take each step at your own pace until the timed test begins.</p>
+  </section>
+  <ol class="candidate-progress" id="candidate-progress" aria-label="Assessment progress" hidden>
+    <li>Candidate details</li><li>DISC results</li><li>Aptitude test</li>
+  </ol>
+  <div class="candidate-layout">
+    <div class="candidate-workspace">
+      <p id="notice" role="status"></p>
+      <section id="screen" class="card" aria-label="Current assessment step">
+        <p>Open the full assessment link from your recruiter to get started.</p>
+      </section>
+    </div>
+    <aside class="candidate-aside" aria-labelledby="candidate-values">
+      <img src="/assets/research-detail.jpg" width="900" height="600" alt="" loading="lazy">
+      <div>
+        <h2 id="candidate-values">How we work</h2>
+        <p>We start by listening to our clients. We’re transparent about what we find, and we think about how today’s decisions serve their long-term goals.</p>
+      </div>
+    </aside>
+  </div>
+</main>
+<footer class="site-footer"><span>Client First Capital</span><span>For assessment support, contact your recruiter.</span></footer>
+</body>
 </html>
