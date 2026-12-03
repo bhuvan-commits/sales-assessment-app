@@ -45,8 +45,13 @@ function table(columns, rows) {
 function login() {
   nav.replaceChildren();
   logout.hidden = true;
-  replace(form('Staff sign-in',[field('Work email','email','email'),field('Password','password','password')],
-    'Sign in',async data => renderQueue(await staff('login',data))));
+  const signIn = form('Staff sign-in',[field('Work email','email','email'),field('Password','password','password')],
+    'Sign in with password',async data => renderQueue(await staff('login',data)));
+  signIn.querySelector('h2').after(button('Continue with Google',async () => {
+    const {redirect} = await staff('google-start');
+    location.assign(redirect);
+  }));
+  replace(signIn);
 }
 
 function renderQueue(data) {
@@ -210,4 +215,19 @@ async function audit() {
 }
 
 logout.addEventListener('click',() => run(logout,async () => { await staff('logout'); login(); }));
-queue().catch(error => { notice.textContent=error.message; login(); });
+const callback = new URLSearchParams(location.search);
+if (callback.has('code') || callback.has('error')) {
+  history.replaceState(null,'','/admin');
+  const code = callback.get('code');
+  if (code) {
+    staff('google-complete',{code}).then(renderQueue).catch(error => {
+      login();
+      notice.textContent=error.message;
+    });
+  } else {
+    login();
+    notice.textContent='Google sign-in could not be completed. Please try again.';
+  }
+} else {
+  queue().catch(error => { notice.textContent=error.message; login(); });
+}
