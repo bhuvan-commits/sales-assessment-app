@@ -118,7 +118,6 @@ async function detail(id, link) {
       card.append(responses);
     } else if (!item.revoked && role !== 'reviewer') {
       card.append(button('Revoke invite',async () => {
-        if (!confirm('Revoke candidate access for this invite?')) return;
         await staff('revoke',{application:id,invite:item.id}); await detail(id);
       },{class:'secondary'}));
     }
@@ -177,8 +176,6 @@ async function builder() {
       let sections;
       try { sections=JSON.parse(data.content); } catch { throw new Error('Enter valid JSON.'); }
       if (!Array.isArray(sections) || !sections.length) throw new Error('Enter at least one section.');
-      const summary = sections.map(s=>s.title + ': ' + (s.questions?.length ?? 0) + ' questions').join('\n');
-      if (!confirm('Save this draft?\n' + summary)) return;
       await staff('draft',{name:data.name,test:data.test==='on',sections}); await builder();
     });
   const instructions = el('p','Use kind "objective" with a zero-based correct index. For kind "disc", replace correct with a traits array matching the options. Use unique positions within each section and assessment.');
@@ -188,9 +185,9 @@ async function builder() {
   ]));
   const nodes = [list,draft];
   if (drafts.length) nodes.push(form('Publish a version',[
-    field('Draft','version','text',drafts.map(item=>[item.id,item.name + ' v' + item.version]))
+    field('Draft','version','text',drafts.map(item=>[item.id,item.name + ' v' + item.version])),
+    el('p','Publishing freezes the questions and scoring rules for this version.')
   ],'Publish',async data=>{
-    if (!confirm('Publish this draft and freeze its questions and scoring rules?')) return;
     await staff('publish',data); await builder();
   }));
   replace(...nodes);

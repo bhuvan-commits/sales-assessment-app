@@ -48,9 +48,7 @@ function render(data) {
       button('Finish section',async () => {
         await Promise.allSettled([...pending]);
         if (saveFailed) throw new Error('Reload the saved answers before continuing.');
-        if (window.confirm('Finish this section? You will not be able to change its answers.')) {
-          render(await candidate('close',{section:data.section}));
-        }
+        render(await candidate('close',{section:data.section}));
       }));
     const start = performance.now();
     const time = Date.parse(data.due) - Date.parse(data.serverTime);
