@@ -1,4 +1,5 @@
 import { screen, notice, el, button, run, request } from './shared.js';
+import { hiringWorkflow } from './hiring.js';
 const staff = (action,body) => request('staff',action,body);
 const nav = document.querySelector('#navigation');
 const logout = document.querySelector('#logout');
@@ -28,6 +29,7 @@ function form(title,fields,label,save) {
 
 function replace(...nodes) { screen.replaceChildren(...nodes); }
 function format(date) { return date ? new Date(date).toLocaleString() : '—'; }
+const hiring=hiringWorkflow({staff,field,form,replace,format,table});
 function table(columns, rows) {
   const wrap = el('div',null,{class:'table-scroll card'});
   const grid = el('table');
@@ -57,6 +59,7 @@ function renderQueue(data) {
   role = data.role;
   logout.hidden = false;
   nav.replaceChildren(button('Hiring queue',queue,{class:'secondary'}));
+  if (role !== 'reviewer') nav.append(button('Job postings',hiring.jobs,{class:'secondary'}));
   if (role === 'admin') nav.append(button('Assessment builder',builder,{class:'secondary'}),
     button('Audit log',audit,{class:'secondary'}));
   const filters = el('section',null,{class:'card'});
@@ -71,17 +74,14 @@ function renderQueue(data) {
     const apps = data.applications.filter(app => (!selected || app.status === selected)
       && (app.name + ' ' + app.email + ' ' + app.role).toLowerCase().includes(term));
     results.replaceChildren(apps.length ? table(['Candidate','Role','Status','Created'],apps.map(app => [
-      button(app.name + (app.is_test ? ' (test)' : ''),() => detail(app.id),{class:'secondary'}),
+      button(app.name + (app.is_test ? ' (test)' : ''),() => app.posting ? hiring.detail(app.id) : detail(app.id),{class:'secondary'}),
       app.role,app.status,format(app.created_at)
     ])) : el('p','No applications match.'));
   }
   filters.addEventListener('input',draw);
   draw();
   replace(filters,results);
-  if (role !== 'reviewer') screen.append(form('New application',[
-    field('Candidate name','name'),field('Candidate email','email','email'),
-    field('Role','role'),field('Dummy candidate','test','checkbox')
-  ],'Create application',async data => detail((await staff('create',{...data,test:data.test==='on'})).id)));
+  if (role !== 'reviewer') screen.append(button('Create application from job posting',hiring.jobs));
 }
 
 async function queue() {

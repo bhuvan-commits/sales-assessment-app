@@ -10,9 +10,10 @@ const digest = value => createHash('sha256').update(value).digest('hex');
 const get = name => globalThis.Netlify?.env.get(name) ?? process.env[name];
 const googleSite = 'https://assessment.clientfirst.capital';
 const audienceActions = {
-  candidate: new Set(['redeem','state','begin','answer','close','submit']),
+  candidate: new Set(['redeem','state','begin','answer','close','submit','upload','save-profile','save-disc']),
   staff: new Set(['google-start','google-complete','logout','queue','versions','staff','create','draft','publish','audit',
-    'detail','assign','invite','revoke','review'])
+    'detail','assign','invite','revoke','review','jobs','job-create','job-apply','job-detail',
+    'job-assign','job-feedback','job-file','panel-staff','job-versions'])
 };
 
 function cookie(headers, key) {
@@ -89,7 +90,8 @@ export default async function handler(request, context = {}) {
 
   try {
     const raw = await request.text();
-    if (raw.length > 180_000) return reply({status:413,error:'Request is too large.'});
+    const maxSize = audience === 'candidate' && action === 'upload' ? 1_610_000 : 180_000;
+    if (raw.length > maxSize) return reply({status:413,error:'Request is too large.'});
     let body;
     try { body = JSON.parse(raw); } catch { return reply({status:400,error:'Invalid request.'}); }
     if (!body || Array.isArray(body) || typeof body !== 'object' || !validate(audience,action,body)) {

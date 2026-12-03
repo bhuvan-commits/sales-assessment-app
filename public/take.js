@@ -1,10 +1,12 @@
 import { screen, notice, el, button, request } from './shared.js';
+import { renderIntake } from './intake.js';
 let clock;
 const candidate = (action, body) => request('candidate',action,body);
 
 function render(data) {
   clearInterval(clock);
   screen.replaceChildren();
+  if (renderIntake(data,candidate,render)) return;
   if (data.state === 'submitted') {
     screen.append(el('h2','Assessment submitted'),el('p','Your responses have been sent to the hiring team.'),
       el('p','Receipt ' + data.receipt));
