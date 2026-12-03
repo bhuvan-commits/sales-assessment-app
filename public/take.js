@@ -1,10 +1,37 @@
 import { screen, notice, el, button, request } from './shared.js';
 import { renderIntake } from './intake.js';
 let clock;
+let activeMonitored=false;
+let hasFullscreen=false;
 const candidate = (action, body) => request('candidate',action,body);
+
+function event(kind) {
+  if (!activeMonitored) return;
+  candidate('exam-event',{kind}).catch(()=>{});
+}
+
+document.addEventListener('visibilitychange',()=>{
+  if (document.hidden) event('tab_hidden');
+});
+document.addEventListener('fullscreenchange',()=>{
+  if (!activeMonitored) return;
+  if (document.fullscreenElement) hasFullscreen=true;
+  else if (hasFullscreen) {
+    hasFullscreen=false;
+    event('fullscreen_exit');
+  }
+});
+
+function enterFullscreen() {
+  return document.documentElement.requestFullscreen?.().catch(()=>{});
+}
 
 function render(data) {
   clearInterval(clock);
+  const wasMonitored=activeMonitored;
+  activeMonitored=data.state==='active' && data.monitored===true;
+  hasFullscreen=activeMonitored && !!document.fullscreenElement;
+  if (wasMonitored && !activeMonitored && document.fullscreenElement) document.exitFullscreen?.().catch(()=>{});
   screen.replaceChildren();
   if (renderIntake(data,candidate,render)) return;
   if (data.state === 'submitted') {
@@ -14,11 +41,17 @@ function render(data) {
     screen.append(el('h2','Ready to submit'),el('p','All sections are complete. Submit to send your answers.'),
       button('Submit assessment',async () => render(await candidate('submit'))));
   } else if (data.state === 'between') {
-    screen.append(el('h2',data.title),el('p',data.instructions),el('p','Time limit: ' + Math.ceil(data.seconds/60) + ' minutes'),
-      button('Start section',async () => render(await candidate('begin',{section:data.section}))));
+    screen.append(el('h2',data.title),el('p',data.instructions),el('p','Time limit: ' + Math.ceil(data.seconds/60) + ' minutes'));
+    if (data.monitored) screen.append(el('p',
+      'Work independently. Do not use a calculator, another app, or another window. The test records when this tab is hidden or fullscreen is exited.'));
+    screen.append(button('Start section',async () => {
+      if (data.monitored) await enterFullscreen();
+      render(await candidate('begin',{section:data.section}));
+    }));
   } else {
     const timer = el('p',null,{role:'timer'});
     screen.append(el('h2',data.title),el('p',data.instructions),timer);
+    if (activeMonitored) screen.append(button('Enter fullscreen',enterFullscreen,{class:'secondary'}));
     const questions = el('div');
     const pending = new Set();
     let saveFailed = false;

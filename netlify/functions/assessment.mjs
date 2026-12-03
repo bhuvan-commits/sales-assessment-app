@@ -10,10 +10,10 @@ const digest = value => createHash('sha256').update(value).digest('hex');
 const get = name => globalThis.Netlify?.env.get(name) ?? process.env[name];
 const googleSite = 'https://assessment.clientfirst.capital';
 const audienceActions = {
-  candidate: new Set(['redeem','state','begin','answer','close','submit','upload','save-profile','save-disc']),
+  candidate: new Set(['redeem','state','begin','answer','close','submit','upload','save-profile','save-disc','exam-event']),
   staff: new Set(['google-start','google-complete','logout','queue','versions','staff','create','draft','publish','audit',
     'detail','assign','invite','revoke','review','jobs','job-create','job-apply','job-detail',
-    'job-assign','job-feedback','job-file','panel-staff','job-versions'])
+    'job-assign','job-feedback','job-file','panel-staff','job-versions','job-assign-email'])
 };
 
 function cookie(headers, key) {

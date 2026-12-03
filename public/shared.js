@@ -26,6 +26,7 @@ export async function request(audience, action, body = {}) {
   if (!response.ok) {
     const error = new Error(data.error ?? 'The assessment service could not be reached.');
     error.status = response.status;
+    error.fields = data.fields;
     throw error;
   }
   return data;

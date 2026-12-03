@@ -1,5 +1,48 @@
 import { screen, notice, el, run } from './shared.js';
 
+export function cleanMobile(value) {
+  return value.trim().replace(/[٠-٩۰-۹]/g,char=>'٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹'.indexOf(char)%10)
+    .replace(/[\s()\-–]/g,'');
+}
+
+function setIssue(form, name, message) {
+  const input = [...form.elements].find(field=>field.name===name);
+  if (!input) return null;
+  const id='issue-'+name;
+  let issue=form.querySelector('#'+id);
+  if (message) {
+    if (!issue) {
+      issue=el('span',message,{id,class:'field-error'});
+      input.after(issue);
+    } else issue.textContent=message;
+    input.setAttribute('aria-invalid','true');
+    input.setAttribute('aria-describedby',id);
+  } else {
+    issue?.remove();
+    input.removeAttribute('aria-invalid');
+    input.removeAttribute('aria-describedby');
+  }
+  return input;
+}
+
+function localDay() {
+  const today=new Date();
+  return [today.getFullYear(),String(today.getMonth()+1).padStart(2,'0'),String(today.getDate()).padStart(2,'0')].join('-');
+}
+
+function issueFor(input) {
+  const {name,type,value}=input;
+  if (input.readOnly || !name || name==='attachment') return '';
+  if (type==='checkbox') return input.required&&!input.checked ? 'Confirm permission to share these contacts.' : '';
+  if (name==='dob' && value>localDay()) return 'Date of birth cannot be in the future.';
+  if (input.required && !value.trim()) return 'Complete this field.';
+  if (type==='tel' && !/^\+?[0-9]{7,15}$/.test(cleanMobile(value))) {
+    return 'Enter 7 to 15 digits, optionally starting with +.';
+  }
+  if (type==='number' && !input.validity.valid) return 'Enter a score from 0 to 100 with up to two decimal places.';
+  return input.validity.valid ? '' : 'Check this field.';
+}
+
 function labelField(name, label, options = {}) {
   const wrap = el('label',label);
   const input = options.choices ? el('select',null,{name}) :
@@ -22,7 +65,7 @@ function labelField(name, label, options = {}) {
 function uploadField(kind, uploaded) {
   const screenshot = kind==='disc';
   const area = el('fieldset');
-  const picker = el('input',null,{type:'file',accept:screenshot ? 'image/png,image/jpeg,image/webp' : 'application/pdf'});
+  const picker = el('input',null,{type:'file',name:'attachment',accept:screenshot ? 'image/png,image/jpeg,image/webp' : 'application/pdf'});
   const status = el('p',uploaded ? 'A file is already saved.' : 'Maximum file size: 1.2 MB.',{role:'status'});
   let file;
   function pick(value) {
@@ -31,10 +74,12 @@ function uploadField(kind, uploaded) {
     file = undefined;
     if (value.size>1_200_000 || !supported.includes(value.type)) {
       status.textContent='Select a supported file under 1.2 MB.';
+      setIssue(area.closest('form'),'attachment',status.textContent);
       return;
     }
     file=value;
     status.textContent='Selected: ' + file.name;
+    setIssue(area.closest('form'),'attachment','');
   }
   picker.addEventListener('change',()=>pick(picker.files[0]));
   area.append(el('legend',screenshot ? 'DISC result screenshot' : 'Résumé (PDF)'),picker,status);
@@ -46,7 +91,7 @@ function uploadField(kind, uploaded) {
     });
     area.append(paste);
   }
-  return {area, async save(send) {
+  return {area, ready:()=>!!file||uploaded, async save(send) {
     if (!file) {
       if (uploaded) return;
       throw new Error('Add the required attachment first.');
@@ -57,7 +102,8 @@ function uploadField(kind, uploaded) {
       reader.onload=()=>resolve(String(reader.result).split(',').at(-1));
       reader.readAsDataURL(file);
     });
-    await send('upload',{kind,mime:file.type,data});
+    try { await send('upload',{kind,mime:file.type,data}); }
+    catch(error) { error.fields={attachment:error.message}; throw error; }
     uploaded=true;
     status.textContent='Attachment saved.';
   }};
@@ -66,7 +112,7 @@ function uploadField(kind, uploaded) {
 export function renderIntake(data,send,render) {
   if (!['profile','external-disc'].includes(data.state)) return false;
   const profile = data.state==='profile';
-  const form=el('form');
+  const form=el('form',null,{novalidate:''});
   const uploader=uploadField(profile?'resume':'disc',data.uploaded);
   const next=el('button',profile?'Continue to DISC':'Continue to Aptitude',{type:'submit'});
   if (profile) {
@@ -102,16 +148,55 @@ export function renderIntake(data,send,render) {
     }
   }
   form.append(next);
+  if (profile) form.elements.namedItem('dob').max=localDay();
+  form.addEventListener('focusout',event=>{
+    const input=event.target;
+    if (input.name && input.name!=='attachment' && (input.value || input.hasAttribute('aria-invalid'))) {
+      setIssue(form,input.name,issueFor(input));
+    }
+  });
+  form.addEventListener('input',event=>{
+    const input=event.target;
+    if (input.hasAttribute('aria-invalid') && input.name!=='attachment') setIssue(form,input.name,issueFor(input));
+  });
   form.addEventListener('submit',event=>{
     event.preventDefault();
     run(next,async ()=>{
-      await uploader.save(send);
+      const errors={};
+      for (const input of form.elements) {
+        if (!input.name) continue;
+        const message=issueFor(input);
+        setIssue(form,input.name,message);
+        if (message) errors[input.name]=message;
+      }
+      if (!uploader.ready()) errors.attachment=profile?'Attach a PDF résumé.':'Attach your DISC screenshot.';
+      const highlight=fields=>{
+        let first;
+        for (const [name,message] of Object.entries(fields??{})) {
+          const input=setIssue(form,name,message);
+          first??=input;
+        }
+        first?.focus();
+      };
+      if (Object.keys(errors).length) {
+        highlight(errors);
+        throw new Error('Check the highlighted fields.');
+      }
       const values=Object.fromEntries(new FormData(form));
+      delete values.attachment;
       if (profile) {
-        values.references=Array.from({length:3},(_,i)=>({name:values['refName'+(i+1)],mobile:values['refMobile'+(i+1)]}));
+        values.phone=cleanMobile(values.phone);
+        values.references=Array.from({length:3},(_,i)=>({name:values['refName'+(i+1)],mobile:cleanMobile(values['refMobile'+(i+1)])}));
         values.referenceConsent = values.referenceConsent==='on';
       }
-      const response=await send(profile?'save-profile':'save-disc',values);
+      let response;
+      try {
+        await uploader.save(send);
+        response=await send(profile?'save-profile':'save-disc',values);
+      } catch(error) {
+        highlight(error.fields);
+        throw error;
+      }
       notice.textContent='';
       render(response);
     });
