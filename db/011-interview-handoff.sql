@@ -115,7 +115,10 @@ begin
   select (select count(*) from interview_panel p where p.application_id=app_id and p.duty='interviewer')
        + (select count(*) from pending_interviewers p where p.application_id=app_id)
    into new_assignment_count;
-  if new_assignment_count>previous_assignment_count then
+  if new_assignment_count>previous_assignment_count and exists(
+    select 1 from invites i join attempts t on t.invite_id=i.id
+    where i.application_id=app_id and t.submitted_at is not null
+  ) then
    update applications set interview_status='interviewing',interview_status_at=clock_timestamp() where id=app_id;
   end if;
  end if;
