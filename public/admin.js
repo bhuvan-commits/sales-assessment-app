@@ -6,6 +6,7 @@ const logout = document.querySelector('#logout');
 let role;
 let handoffButton;
 let handoffRequest;
+let visibleHandoffs;
 const handoffNotice=el('p','',{'role':'status'});
 nav.after(handoffNotice);
 
@@ -31,7 +32,10 @@ function form(title,fields,label,save) {
   return node;
 }
 
-function replace(...nodes) { screen.replaceChildren(...nodes); }
+function replace(...nodes) {
+  visibleHandoffs=undefined;
+  screen.replaceChildren(...nodes);
+}
 function format(date) { return date ? new Date(date).toLocaleString() : '—'; }
 const hiring=hiringWorkflow({staff,field,form,replace,format,table,refreshHandoffs});
 function table(columns, rows) {
@@ -72,6 +76,7 @@ async function readHandoffs() {
     const message=items.length===1 ? 'One candidate is ready for your review.'
       : items.length ? items.length+' candidates are ready for your review.' : '';
     if (handoffNotice.textContent!==message) handoffNotice.textContent=message;
+    if (visibleHandoffs!==undefined && visibleHandoffs!==JSON.stringify(items)) renderHandoffs(items);
   }
   return items;
 }
@@ -80,8 +85,7 @@ function refreshHandoffs() {
   if (handoffButton && !document.hidden) readHandoffs().catch(()=>{});
 }
 
-async function handoffs() {
-  const items=await readHandoffs();
+function renderHandoffs(items) {
   const intro=el('section',null,{class:'card'});
   intro.append(el('h2','Ready for HR review'),
     el('p',items.length ? 'Open a candidate to review the feedback, assign another interviewer, or close the process.'
@@ -90,6 +94,11 @@ async function handoffs() {
   if (items.length) screen.append(table(['Candidate','Role','Feedback received'],items.map(item=>[
     button(item.name+(item.test?' (test)':''),()=>hiring.detail(item.id),{class:'secondary'}),item.role,format(item.updated)
   ])));
+  visibleHandoffs=JSON.stringify(items);
+}
+
+async function handoffs() {
+  renderHandoffs(await readHandoffs());
 }
 
 function renderQueue(data) {
