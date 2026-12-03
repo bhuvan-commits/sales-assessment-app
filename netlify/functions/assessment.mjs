@@ -13,7 +13,7 @@ const audienceActions = {
   candidate: new Set(['redeem','state','begin','answer','close','submit','upload','save-profile','save-disc','exam-event']),
   staff: new Set(['google-start','google-complete','logout','queue','versions','staff','create','draft','publish','audit',
     'detail','assign','invite','revoke','review','jobs','job-create','job-apply','job-detail',
-    'job-assign','job-feedback','job-file','panel-staff','job-versions','job-assign-email'])
+    'job-assign','job-feedback','job-file','panel-staff','job-versions','job-assign-email','job-handoffs','job-close'])
 };
 
 function cookie(headers, key) {

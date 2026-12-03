@@ -1,9 +1,14 @@
 import { screen, notice, el, button, run, request } from './shared.js';
-import { hiringWorkflow } from './hiring.js';
+import { hiringWorkflow, interviewStatuses } from './hiring.js';
 const staff = (action,body) => request('staff',action,body);
 const nav = document.querySelector('#navigation');
 const logout = document.querySelector('#logout');
 let role;
+let handoffButton;
+let handoffRequest;
+let visibleHandoffs;
+const handoffNotice=el('p','',{'role':'status'});
+nav.after(handoffNotice);
 
 function field(label,name,type='text',options) {
   const wrapper = el('label',label);
@@ -27,9 +32,12 @@ function form(title,fields,label,save) {
   return node;
 }
 
-function replace(...nodes) { screen.replaceChildren(...nodes); }
+function replace(...nodes) {
+  visibleHandoffs=undefined;
+  screen.replaceChildren(...nodes);
+}
 function format(date) { return date ? new Date(date).toLocaleString() : '—'; }
-const hiring=hiringWorkflow({staff,field,form,replace,format,table});
+const hiring=hiringWorkflow({staff,field,form,replace,format,table,refreshHandoffs});
 function table(columns, rows) {
   const wrap = el('div',null,{class:'table-scroll card'});
   const grid = el('table');
@@ -45,6 +53,9 @@ function table(columns, rows) {
 }
 
 function login() {
+  role=undefined;
+  handoffButton=undefined;
+  handoffNotice.textContent='';
   nav.replaceChildren();
   logout.hidden = true;
   const signIn = el('section',null,{class:'card'});
@@ -55,27 +66,67 @@ function login() {
   replace(signIn);
 }
 
+async function readHandoffs() {
+  const currentButton=handoffButton;
+  if (!currentButton) return [];
+  handoffRequest ??= staff('job-handoffs').finally(() => { handoffRequest=undefined; });
+  const {items}=await handoffRequest;
+  if (currentButton===handoffButton) {
+    currentButton.textContent=items.length ? 'HR review queue ('+items.length+')' : 'HR review queue';
+    const message=items.length===1 ? 'One candidate is ready for your review.'
+      : items.length ? items.length+' candidates are ready for your review.' : '';
+    if (handoffNotice.textContent!==message) handoffNotice.textContent=message;
+    if (visibleHandoffs!==undefined && visibleHandoffs!==JSON.stringify(items)) renderHandoffs(items);
+  }
+  return items;
+}
+
+function refreshHandoffs() {
+  if (handoffButton && !document.hidden) readHandoffs().catch(()=>{});
+}
+
+function renderHandoffs(items) {
+  const intro=el('section',null,{class:'card'});
+  intro.append(el('h2','Ready for HR review'),
+    el('p',items.length ? 'Open a candidate to review the feedback, assign another interviewer, or close the process.'
+      : 'No candidates are waiting for your review.'));
+  replace(intro);
+  if (items.length) screen.append(table(['Candidate','Role','Feedback received'],items.map(item=>[
+    button(item.name+(item.test?' (test)':''),()=>hiring.detail(item.id),{class:'secondary'}),item.role,format(item.updated)
+  ])));
+  visibleHandoffs=JSON.stringify(items);
+}
+
+async function handoffs() {
+  renderHandoffs(await readHandoffs());
+}
+
 function renderQueue(data) {
   role = data.role;
   logout.hidden = false;
   nav.replaceChildren(button('Hiring queue',queue,{class:'secondary'}));
-  if (role !== 'reviewer') nav.append(button('Job postings',hiring.jobs,{class:'secondary'}));
+  if (role !== 'reviewer') {
+    handoffButton=button('HR review queue',handoffs,{class:'secondary'});
+    nav.append(handoffButton,button('Job postings',hiring.jobs,{class:'secondary'}));
+    refreshHandoffs();
+  }
   if (role === 'admin') nav.append(button('Assessment builder',builder,{class:'secondary'}),
     button('Audit log',audit,{class:'secondary'}));
   const filters = el('section',null,{class:'card'});
   const lookup = field('Filter by name, email, or role','search','search');
+  const applicationStatus=app=>interviewStatuses[app.interviewStatus] ?? app.status;
   const status = field('Status','status','text',[['','All statuses'],
-    ...[...new Set(data.applications.map(app => app.status))].sort().map(value => [value,value])]);
+    ...[...new Set(data.applications.map(applicationStatus))].sort().map(value => [value,value])]);
   filters.append(lookup,status);
   const results = el('div');
   function draw() {
     const term = lookup.querySelector('input').value.trim().toLowerCase();
     const selected = status.querySelector('select').value;
-    const apps = data.applications.filter(app => (!selected || app.status === selected)
+    const apps = data.applications.filter(app => (!selected || applicationStatus(app) === selected)
       && (app.name + ' ' + app.email + ' ' + app.role).toLowerCase().includes(term));
     results.replaceChildren(apps.length ? table(['Candidate','Role','Status','Created'],apps.map(app => [
       button(app.name + (app.is_test ? ' (test)' : ''),() => app.posting ? hiring.detail(app.id) : detail(app.id),{class:'secondary'}),
-      app.role,app.status,format(app.created_at)
+      app.role,applicationStatus(app),format(app.created_at)
     ])) : el('p','No applications match.'));
   }
   filters.addEventListener('input',draw);
@@ -205,6 +256,8 @@ async function audit() {
 }
 
 logout.addEventListener('click',() => run(logout,async () => { await staff('logout'); login(); }));
+setInterval(refreshHandoffs,30000);
+document.addEventListener('visibilitychange',refreshHandoffs);
 const callback = new URLSearchParams(location.search);
 if (callback.has('code') || callback.has('error')) {
   history.replaceState(null,'','/admin');
