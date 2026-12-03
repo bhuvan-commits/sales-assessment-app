@@ -11,7 +11,7 @@ const get = name => globalThis.Netlify?.env.get(name) ?? process.env[name];
 const googleSite = 'https://assessment.clientfirst.capital';
 const audienceActions = {
   candidate: new Set(['redeem','state','begin','answer','close','submit']),
-  staff: new Set(['login','google-start','google-complete','logout','queue','versions','staff','create','draft','publish','audit','access',
+  staff: new Set(['google-start','google-complete','logout','queue','versions','staff','create','draft','publish','audit',
     'detail','assign','invite','revoke','review'])
 };
 
@@ -67,7 +67,6 @@ function validate(audience, action, body) {
   const field = (name, min = 1, max = 200) => typeof body[name] === 'string'
     && body[name].trim().length >= min && body[name].length <= max;
   if (audience === 'candidate') return action !== 'redeem' || /^[A-Za-z0-9_-]{43}$/.test(body.token ?? '');
-  if (action === 'login') return field('email') && field('password',1,1024);
   if (action === 'google-complete') return /^[\w-]{20,160}$/.test(body.code ?? '');
   if (action === 'create') return field('name') && field('role')
     && field('email') && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.email.trim());
@@ -123,16 +122,14 @@ export default async function handler(request, context = {}) {
       }
       const verifier = randomBytes(32).toString('base64url');
       const redirect = new URL('/auth/v1/authorize',get('ASSESSMENT_SUPABASE_URL'));
-      redirect.search = new URLSearchParams({provider:'google',redirect_to:googleSite+'/admin',
+      redirect.search = new URLSearchParams({provider:'google',scopes:'openid',hd:'clientfirst.capital',redirect_to:googleSite+'/admin',
         code_challenge:createHash('sha256').update(verifier).digest('base64url'),
         code_challenge_method:'s256',prompt:'select_account'}).toString();
       const state = seal('google-pkce',Math.floor(Date.now()/1000) + ':' + verifier);
       return reply({redirect:redirect.href},sessionCookie('assessment_google_pkce',state,600));
     }
 
-    const passwordLogin = action === 'login';
     const googleLogin = action === 'google-complete';
-    let authMethod;
     let auth;
     if (googleLogin) {
       const state = unseal('google-pkce',cookie(request.headers,'assessment_google_pkce'));
@@ -141,21 +138,16 @@ export default async function handler(request, context = {}) {
       if (url.origin !== googleSite || !verifier || !Number.isFinite(age) || age < 0 || age > 600) {
         return reply({status:401,error:'Start Google sign-in again.'});
       }
-      authMethod = 'google';
       auth = await supabase('/auth/v1/token?grant_type=pkce',{body:{auth_code:body.code,code_verifier:verifier}});
-    } else if (passwordLogin) {
-      authMethod = 'password';
-      auth = await supabase('/auth/v1/token?grant_type=password',{body:{email:body.email.trim(),password:body.password}});
     } else {
       const session = unseal('staff-session',cookie(request.headers,'assessment_staff'));
       const [method,token] = session.split(':');
-      if (!token || !['google','password'].includes(method)) {
+      if (!token || method !== 'google') {
         return reply({status:401,error:'Sign in to continue.'});
       }
-      authMethod = method;
       auth = await supabase('/auth/v1/user',{token});
     }
-    const signingIn = googleLogin || passwordLogin;
+    const signingIn = googleLogin;
     if (!auth.ok) return reply({status:401,error:signingIn ? 'Sign-in failed. Please try again.' : 'Sign in to continue.'});
     const actor = signingIn ? auth.data.user.id : auth.data.id;
     let inviteToken;
@@ -164,15 +156,15 @@ export default async function handler(request, context = {}) {
       body.token_hash = digest(inviteToken);
     }
     const {data,ok} = await supabase('/rest/v1/rpc/assessment_staff',{
-      service:true,body:{actor,action:googleLogin ? 'google_claim' : passwordLogin ? 'queue' : action,
-        body:{...(signingIn ? {} : body),verified_auth_method:authMethod}}
+      service:true,body:{actor,action:googleLogin ? 'google_claim' : action,
+        body:{...(signingIn ? {} : body),verified_auth_method:'google'}}
     });
     if (!ok) return reply({status:400,error:'The action could not be saved. Check the entered values.'});
     if (inviteToken && !data.status) {
       data.link = new URL('/take#' + inviteToken,get('ASSESSMENT_SITE_URL') || url.origin).href;
     }
     return reply(data,signingIn && !data.status
-      ? sessionCookie('assessment_staff',seal('staff-session',authMethod + ':' + auth.data.access_token),
+      ? sessionCookie('assessment_staff',seal('staff-session','google:' + auth.data.access_token),
         Math.min(auth.data.expires_in,3600))
       : undefined);
   } catch {
