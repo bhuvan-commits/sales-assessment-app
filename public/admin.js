@@ -45,9 +45,8 @@ function table(columns, rows) {
 function login() {
   nav.replaceChildren();
   logout.hidden = true;
-  const signIn = form('Staff sign-in',[field('Work email','email','email'),field('Password','password','password')],
-    'Sign in with password',async data => renderQueue(await staff('login',data)));
-  signIn.querySelector('h2').after(button('Continue with Google',async () => {
+  const signIn = el('section',null,{class:'card'});
+  signIn.append(el('h2','Staff sign-in'),el('p','Use your Client First Google Workspace account.'),button('Continue with Google',async () => {
     const {redirect} = await staff('google-start');
     location.assign(redirect);
   }));
@@ -59,7 +58,7 @@ function renderQueue(data) {
   logout.hidden = false;
   nav.replaceChildren(button('Hiring queue',queue,{class:'secondary'}));
   if (role === 'admin') nav.append(button('Assessment builder',builder,{class:'secondary'}),
-    button('Staff access',access,{class:'secondary'}),button('Audit log',audit,{class:'secondary'}));
+    button('Audit log',audit,{class:'secondary'}));
   const filters = el('section',null,{class:'card'});
   const lookup = field('Filter by name, email, or role','search','search');
   const status = field('Status','status','text',[['','All statuses'],
@@ -196,15 +195,6 @@ async function builder() {
     await staff('publish',data); await builder();
   }));
   replace(...nodes);
-}
-
-async function access() {
-  const {items} = await staff('staff');
-  replace(table(['Account','Role','Access'],items.map(item=>[item.email,item.role,item.active ? 'Active' : 'Disabled'])),
-    form('Update existing staff account',[field('Supabase Auth email','email','email'),
-      field('Role','role','text',['reviewer','recruiter','admin'].map(value=>[value,value])),
-      field('Access','active','text',[['true','Active'],['false','Disabled']])],
-    'Save access',async data=>{ await staff('access',data); await access(); }));
 }
 
 async function audit() {
