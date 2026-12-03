@@ -26,3 +26,5 @@ nav{margin-bottom:1rem}
 #notice{color:#90430e}
 details{padding:.65rem 0}
 .muted{color:#4b6259}
+[aria-invalid=true]{outline:2px solid #a92a21;outline-offset:2px}
+.field-error{display:block;color:#a92a21;font-size:.9rem;margin-top:.4rem}

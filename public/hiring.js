@@ -65,6 +65,8 @@ export function hiringWorkflow({staff,field,form,replace,format,table}) {
     if (data.panel.length) nodes.push(table(['Team member','Duty'],data.panel.map(p=>[
       p.email,p.duty==='hr'?'HR':'Interviewer'
     ])));
+    if (data.pendingInterviewers?.length) nodes.push(table(['Interviewer','Status'],
+      data.pendingInterviewers.map(email=>[email,'Waiting for first Workspace sign-in'])));
 
     for (const a of data.attempts) {
       const card=el('section',null,{class:'card'});
@@ -89,6 +91,10 @@ export function hiringWorkflow({staff,field,form,replace,format,table}) {
       if (a.disc) {
         card.append(el('p','Reported DISC scores: D '+a.disc.d+' · I '+a.disc.i+' · S '+a.disc.s+' · C '+a.disc.c),
           button('Download DISC screenshot',()=>download(id,a.id,'disc'),{class:'secondary'}));
+      }
+      if (a.focusEvents && (a.focusEvents.tabHidden || a.focusEvents.fullscreenExit)) {
+        card.append(el('p','Browser events: '+a.focusEvents.tabHidden+' tab hidden, '+a.focusEvents.fullscreenExit+
+          ' fullscreen exits. These counts do not establish why the browser lost focus.'));
       }
       if (!a.revoked && !a.submitted && data.canManage) {
         const action=button('Revoke invitation',async()=>{await staff('revoke',{application:id,invite:a.invite});await detail(id);},
@@ -120,6 +126,12 @@ export function hiringWorkflow({staff,field,form,replace,format,table}) {
         field('Staff member','reviewer','text',people.map(p=>[p.id,p.email]))
       ],'Assign interviewer',async values=>{
         await staff('job-assign',{...values,application:id});
+        await detail(id);
+      }));
+      nodes.push(form('Assign by Workspace email',[
+        field('Interviewer’s primary Client First email','email','email')
+      ],'Assign by email',async values=>{
+        await staff('job-assign-email',{...values,application:id});
         await detail(id);
       }));
     }

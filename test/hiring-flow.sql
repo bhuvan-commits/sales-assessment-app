@@ -9,6 +9,22 @@ insert into auth.identities(user_id,provider,provider_id,identity_data) values
   '{"email":"assessment-workflow-reviewer@clientfirst.capital","email_verified":true,"custom_claims":{"hd":"clientfirst.capital"}}');
 insert into assessment.google_initiators(email,assigned_role) values
  ('assessment-workflow-admin@clientfirst.capital','admin');
+do $$
+declare a uuid; v uuid; s uuid; q uuid; i int;
+begin
+ insert into assessment.assessments(name,is_test) values('Banked hiring flow fixture',true) returning id into a;
+ insert into assessment.assessment_versions(assessment_id,version) values(a,1) returning id into v;
+ insert into assessment.sections(version_id,position,title,seconds,kind) values(v,1,'Aptitude',120,'objective') returning id into s;
+ for i in 1..27 loop
+  insert into assessment.questions(section_id,position,prompt,options)
+   values(s,i,'Dummy question '||i,array['A','B','C','D']) returning id into q;
+  insert into assessment.scoring_keys values(q,1,null);
+  insert into assessment.exam_question_tags values(q,(array['math','reasoning','english'])[(i-1)/9+1],
+    (array['easy','medium','hard'])[((i-1)%9)/3+1]);
+ end loop;
+ insert into assessment.exam_banks values(v);
+ update assessment.assessment_versions set published_at=now() where id=v;
+end $$;
 
 set local role service_role;
 do $$
@@ -25,15 +41,12 @@ declare
  q text;
  receipt text;
  result jsonb;
+ first_draw jsonb;
 begin
  assert public.assessment_staff(adm,'google_claim',g)->>'role'='admin';
- assert public.assessment_staff(reviewer,'google_claim',g)->>'role'='reviewer';
- result:=public.assessment_staff(adm,'draft',g||'{"name":"New workflow test","test":true,"sections":[
-  {"position":1,"title":"Aptitude","seconds":120,"kind":"objective","questions":[
-   {"position":1,"prompt":"What is 2 plus 2?","options":["3","4"],"correct":1}]}]}');
- v:=result->>'id';
+ select av.id::text into v from assessment.assessment_versions av join assessment.assessments a on a.id=av.assessment_id
+   where a.name='Banked hiring flow fixture';
  assert v is not null;
- assert public.assessment_staff(adm,'publish',g||jsonb_build_object('version',v))->>'id'=v;
  result:=public.assessment_staff(adm,'job-create',g||jsonb_build_object('title','Dummy sales role',
    'summary','Dummy role description','version',v,'test',true));
  job:=result->>'id';
@@ -42,8 +55,9 @@ begin
    'email','dummy-hiring@example.invalid'));
  app:=result->>'id';
  assert app is not null;
- assert public.assessment_staff(reviewer,'job-detail',g||jsonb_build_object('application',app))->>'status'='404';
- assert public.assessment_staff(adm,'job-assign',g||jsonb_build_object('application',app,'reviewer',reviewer))->>'id'=app;
+ assert public.assessment_staff(adm,'job-assign-email',g||jsonb_build_object('application',app,
+  'email','assessment-workflow-reviewer@clientfirst.capital'))->>'pending'='true';
+ assert public.assessment_staff(reviewer,'google_claim',g)->'applications'->0->>'id'=app;
  result:=public.assessment_staff(adm,'invite',g||jsonb_build_object('application',app,'token_hash',invite));
  assert result->>'id' is not null;
  result:=public.assessment_candidate('redeem',invite,jsonb_build_object('session_hash',sess));
@@ -51,28 +65,41 @@ begin
  assert public.assessment_candidate('begin',sess,'{}')->>'status'='409';
  assert public.assessment_candidate('upload',sess,jsonb_build_object('kind','resume',
   'mime','application/pdf','data',encode(convert_to('%PDF-1.4 mock PDF fixture','UTF8'),'base64')))->>'saved'='true';
+ assert public.assessment_candidate('save-profile',sess,'{"dob":"2222-01-01","phone":"invalid"}')->'fields' ?& array['dob','phone','refMobile1'];
  result:=public.assessment_candidate('save-profile',sess,'{"name":"Dummy Candidate","phone":"+00012345678",
   "location":"Dubai, United Arab Emirates","experience":"Two years of sales experience","notice":"One month",
   "dob":"1990-01-01","gender":"prefer not to say","marital":"prefer not to say","licence":"yes","referenceConsent":true,
   "references":[{"name":"Dummy Manager 1","mobile":"+00012345671"},{"name":"Dummy Manager 2","mobile":"+00012345672"},
   {"name":"Dummy Manager 3","mobile":"+00012345673"}]}');
  assert result->>'state'='external-disc';
- assert public.assessment_candidate('save-disc',sess,'{"d":20,"i":30,"s":25,"c":25}')->>'status'='400';
+ assert public.assessment_candidate('save-disc',sess,'{"d":20,"i":30,"s":25,"c":25}')->'fields' ? 'attachment';
  assert public.assessment_candidate('upload',sess,'{"kind":"disc","mime":"image/png","data":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jxX8AAAAASUVORK5CYII="}')->>'saved'='true';
  result:=public.assessment_candidate('save-disc',sess,'{"d":20,"i":30,"s":25,"c":25}');
  assert result->>'state'='between';
  sec:=result->>'section';
  result:=public.assessment_candidate('begin',sess,jsonb_build_object('section',sec));
+ first_draw:=result->'questions';
+ assert jsonb_array_length(first_draw)=15;
+ assert public.assessment_candidate('state',sess,'{}')->'questions'=first_draw;
+ assert (select count(*) from (
+   select t.subject from assessment.exam_questions x join assessment.exam_question_tags t on t.question_id=x.question_id
+    join assessment.attempts a on a.id=x.attempt_id where a.session_hash=sess
+    group by t.subject having count(*)=5
+  ) subjects)=3;
  q:=result->'questions'->0->>'id';
  assert q is not null and not (result->'questions'->0 ? 'correct');
+ assert public.assessment_candidate('exam-event',sess,'{"kind":"tab_hidden"}')->>'saved'='true';
  assert public.assessment_candidate('answer',sess,jsonb_build_object('question',q,'answer',1))->>'saved'='true';
  assert public.assessment_candidate('close',sess,jsonb_build_object('section',sec))->>'state'='ready';
  receipt:=public.assessment_candidate('submit',sess,'{}')->>'receipt';
  assert receipt is not null;
  result:=public.assessment_staff(reviewer,'job-detail',g||jsonb_build_object('application',app));
  assert result->'attempts'->0->'score'->>'correct'='1';
+ assert result->'attempts'->0->'score'->>'possible'='15';
+ assert result->'attempts'->0->'focusEvents'->>'tabHidden'='1';
  assert not (result->'attempts'->0->'profile' ? 'dob');
- assert public.assessment_staff(reviewer,'job-file',g||jsonb_build_object('application',app,'attempt',receipt,'kind','disc'))->>'status'='403';
+ assert public.assessment_staff(reviewer,'job-file',g||jsonb_build_object('application',app,'attempt',receipt,'kind','disc'))->>'mime'='image/png';
+ assert result->'attempts'->0->'disc'->>'d'='20';
  assert public.assessment_staff(adm,'job-file',g||jsonb_build_object('application',app,'attempt',receipt,'kind','disc'))->>'mime'='image/png';
  assert public.assessment_staff(adm,'job-feedback',g||jsonb_build_object('application',app,'attempt',receipt,
   'duty','hr','recommendation','yes','notes','Dummy HR feedback'))->>'saved'='true';
