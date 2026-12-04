@@ -95,6 +95,7 @@ main { width: min(100%, 78rem); margin: auto; padding: 2rem clamp(1rem, 4vw, 3re
 .candidate-heading h1, .staff-heading h1 { margin-bottom: .25em; }
 .candidate-intro { color: var(--muted); }
 .candidate-progress { list-style: none; display: grid; grid-template-columns: repeat(3,1fr); counter-reset: assessment; gap: .55rem; padding: 0; margin: 0 0 1.4rem; }
+.candidate-progress.has-work-style { grid-template-columns: repeat(4,minmax(0,1fr)); }
 .candidate-progress li {
   counter-increment: assessment; display: flex; align-items: center; justify-content: flex-start; gap: .45rem;
   min-width: 0; padding: .45rem .6rem; color: var(--muted); background: white; border: 1px solid var(--line);
@@ -167,6 +168,7 @@ details { padding: .65rem 0; }
   .candidate-aside img { object-fit: cover; height: 100%; }
 }
 @media (max-width: 27rem) {
+  .candidate-progress.has-work-style { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .site-header { min-height: 4.25rem; }
   .site-header nav { gap: .55rem; }
   .site-header nav a { font-size: .76rem; }
