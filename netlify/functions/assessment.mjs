@@ -10,7 +10,7 @@ const digest = value => createHash('sha256').update(value).digest('hex');
 const get = name => globalThis.Netlify?.env.get(name) ?? process.env[name];
 const googleSite = 'https://assessment.clientfirst.capital';
 const audienceActions = {
-  candidate: new Set(['redeem','state','begin','answer','close','submit','upload','save-profile','save-disc','exam-event']),
+  candidate: new Set(['redeem','state','begin','answer','close','submit','upload','save-profile','save-disc','exam-event','save-work-style']),
   staff: new Set(['google-start','google-complete','logout','queue','versions','staff','create','draft','publish','audit',
     'detail','assign','invite','revoke','review','jobs','job-create','job-apply','job-detail',
     'job-assign','job-feedback','job-file','panel-staff','job-versions','job-assign-email','job-handoffs','job-close'])
@@ -108,7 +108,7 @@ export default async function handler(request, context = {}) {
       }
       const { data, ok } = await supabase('/rest/v1/rpc/assessment_candidate', {
         service:true, body:{action,credential:digest(action === 'redeem' ? body.token : session),
-          body:action === 'redeem' ? {session_hash:digest(session)} : body}
+          body:action === 'redeem' ? {session_hash:digest(session),workStyleClient:body.workStyleClient} : body}
       });
       if (!ok) throw new Error('Candidate workflow failed');
       return reply(data, action === 'redeem' && !data.status
