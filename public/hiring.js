@@ -7,6 +7,8 @@ export const interviewStatuses = {
   hr_review:'Ready for HR review',
   closed:'Closed'
 };
+const interviewerRecommendations = {approved:'Approved',rejected:'Rejected',neutral:'Neutral'};
+const legacyRecommendations = {yes:'approved',no:'rejected'};
 
 function wholeYears(date) {
   const [year,month,day]=date.split('-').map(Number);
@@ -121,10 +123,14 @@ export function hiringWorkflow({staff,field,form,replace,format,table,refreshHan
         card.append(action);
       }
       if (a.feedback.length) card.append(table(['Reviewer','Role','Recommendation','Written feedback'],
-        a.feedback.map(f=>[f.email,f.duty==='hr'?'HR':'Interviewer',f.recommendation.toUpperCase(),f.notes])));
+        a.feedback.map(f=>[f.email,f.duty==='hr'?'HR':'Interviewer',
+          f.duty==='hr' ? f.recommendation.toUpperCase()
+            : interviewerRecommendations[legacyRecommendations[f.recommendation] ?? f.recommendation],f.notes])));
       if (a.submitted && !closed) {
         for (const duty of data.duties) card.append(form(duty==='hr'?'HR feedback':'Interviewer feedback',[
-          field('Recommendation','recommendation','text',[['','Select Yes or No'],['yes','Yes'],['no','No']]),
+          field('Recommendation','recommendation','text',duty==='hr'
+            ? [['','Select Yes or No'],['yes','Yes'],['no','No']]
+            : [['','Select a recommendation'],...Object.entries(interviewerRecommendations)]),
           field('Written assessment','notes','textarea')
         ],'Save feedback',async values=>{
           const saved=await staff('job-feedback',{...values,application:id,attempt:a.id,duty});
