@@ -47,6 +47,12 @@ declare
  result jsonb;
  first_draw jsonb;
  feedback_body jsonb;
+ style_client constant jsonb:='{"workStyleClient":true}';
+ passing_invite constant text:=repeat('4',64);
+ passing_session constant text:=repeat('5',64);
+ passing_attempt uuid;
+ work_style jsonb;
+ choices jsonb;
 begin
  assert public.assessment_staff(adm,'google_claim',g)->>'role'='admin';
  select av.id::text into v from assessment.assessment_versions av join assessment.assessments a on a.id=av.assessment_id
@@ -94,13 +100,17 @@ begin
  q:=result->'questions'->0->>'id';
  assert q is not null and not (result->'questions'->0 ? 'correct');
  assert public.assessment_candidate('exam-event',sess,'{"kind":"tab_hidden"}')->>'saved'='true';
- assert public.assessment_candidate('answer',sess,jsonb_build_object('question',q,'answer',1))->>'saved'='true';
- assert public.assessment_candidate('close',sess,jsonb_build_object('section',sec))->>'state'='ready';
+ for n in 0..9 loop
+  assert public.assessment_candidate('answer',sess,jsonb_build_object('question',first_draw->n->>'id','answer',1))->>'saved'='true';
+ end loop;
+ assert public.assessment_candidate('close',sess,style_client||jsonb_build_object('section',sec))->>'state'='ready';
+ assert public.assessment_candidate('save-work-style',sess,'{}')->>'status'='409';
  receipt:=public.assessment_candidate('submit',sess,'{}')->>'receipt';
  assert receipt is not null;
  result:=public.assessment_staff(reviewer,'job-detail',g||jsonb_build_object('application',app));
- assert result->'attempts'->0->'score'->>'correct'='1';
+ assert result->'attempts'->0->'score'->>'correct'='10';
  assert result->'attempts'->0->'score'->>'possible'='15';
+ assert result->'attempts'->0->'workStyle'='null'::jsonb;
  assert result->'attempts'->0->'focusEvents'->>'tabHidden'='1';
  assert not (result->'attempts'->0->'profile' ? 'dob');
  assert public.assessment_staff(reviewer,'job-file',g||jsonb_build_object('application',app,'attempt',receipt,'kind','disc'))->>'mime'='image/png';
@@ -137,6 +147,46 @@ begin
  assert public.assessment_staff(next_reviewer,'job-feedback',feedback_body)->>'status'='409';
  assert public.assessment_staff(adm,'job-assign',g||jsonb_build_object('application',app,'reviewer',reviewer))->>'status'='409';
  assert public.assessment_staff(adm,'invite',g||jsonb_build_object('application',app,'token_hash',repeat('3',64)))->>'status'='409';
+
+ app:=public.assessment_staff(adm,'job-apply',g||jsonb_build_object('job',job,'name','Dummy Work Style',
+   'email','dummy-work-style@example.invalid'))->>'id';
+ assert public.assessment_staff(adm,'job-assign',g||jsonb_build_object('application',app,'reviewer',reviewer))->>'id'=app;
+ assert public.assessment_staff(adm,'invite',g||jsonb_build_object('application',app,'token_hash',passing_invite))->>'id' is not null;
+ assert public.assessment_candidate('redeem',passing_invite,jsonb_build_object('session_hash',passing_session))->>'state'='profile';
+ assert public.assessment_candidate('save-work-style',passing_session,'{}')->>'status'='409';
+ select id into passing_attempt from assessment.attempts where session_hash=passing_session;
+ insert into assessment.candidate_intake (attempt_id,full_name,phone,location,experience,notice_period,dob,gender,marital_status,licence,references_json)
+  select passing_attempt,full_name,phone,location,experience,notice_period,dob,gender,marital_status,licence,references_json
+   from assessment.candidate_intake where attempt_id=receipt::uuid;
+ insert into assessment.candidate_disc(attempt_id,d,i,s,c) values(passing_attempt,20,30,25,25);
+ sec:=public.assessment_candidate('state',passing_session,style_client)->>'section';
+ result:=public.assessment_candidate('begin',passing_session,jsonb_build_object('section',sec));
+ for n in 0..10 loop
+  assert public.assessment_candidate('answer',passing_session,jsonb_build_object('question',result->'questions'->n->>'id','answer',1))->>'saved'='true';
+ end loop;
+ work_style:=public.assessment_candidate('close',passing_session,style_client||jsonb_build_object('section',sec));
+ assert work_style->>'state'='work-style';
+ assert jsonb_array_length(work_style->'questions')=20;
+ assert work_style::text not ilike '%hedgehog%' and work_style::text not ilike '%fox%';
+ assert public.assessment_candidate('state',passing_session,style_client)=work_style;
+ assert public.assessment_candidate('submit',passing_session,style_client)=work_style;
+ assert public.assessment_candidate('submit',passing_session,'{}')->>'status'='409';
+ assert public.assessment_candidate('save-work-style',passing_session,'{"answers":[0,1]}')->>'status'='422';
+ assert public.assessment_staff(reviewer,'job-detail',g||jsonb_build_object('application',app))->'attempts'->0->>'submitted' is null;
+ select jsonb_agg(case when position<=12 then assessment.work_style_hedgehog_index(passing_attempt,position)
+   else 1-assessment.work_style_hedgehog_index(passing_attempt,position) end order by position)
+   into choices from assessment.work_style_questions;
+ result:=public.assessment_candidate('save-work-style',passing_session,jsonb_build_object('answers',choices));
+ assert result->>'state'='submitted' and result->>'workStyleCompleted'='true';
+ assert not (result ? 'workStyle');
+ assert public.assessment_candidate('state',passing_session,style_client)=result;
+ assert public.assessment_candidate('save-work-style',passing_session,jsonb_build_object('answers',choices))=result;
+ result:=public.assessment_staff(reviewer,'job-detail',g||jsonb_build_object('application',app));
+ assert result->'attempts'->0->'score'='{"correct":11,"possible":15}'::jsonb;
+ assert result->'attempts'->0->'disc'->>'c'='25';
+ assert result->'attempts'->0->'workStyle'='{"fox":8,"hedgehog":12,"total":20}'::jsonb;
+ assert public.assessment_staff(adm,'job-detail',g||jsonb_build_object('application',app))->'attempts'->0->'workStyle'=result->'attempts'->0->'workStyle';
+ assert public.assessment_staff(next_reviewer,'job-detail',g||jsonb_build_object('application',app))->>'status'='404';
 end $$;
 rollback;
-select 'Hiring flow, HR handoffs, reassignment and closure passed; rolled back' as result;
+select 'Hiring flow, HR handoff, 70% gate and work-style reporting passed; rolled back' as result;

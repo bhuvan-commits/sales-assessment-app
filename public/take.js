@@ -1,14 +1,18 @@
-import { screen, notice, el, button, request } from './shared.js';
+import { screen, notice, el, button, request, run } from './shared.js';
 import { renderIntake } from './intake.js';
 let clock;
 let activeMonitored=false;
 let hasFullscreen=false;
-const candidate = (action, body) => request('candidate',action,body);
+const candidate = (action, body) => request('candidate',action,{...body,workStyleClient:true});
 const progress = document.querySelector('#candidate-progress');
+const workStyleStep = document.querySelector('#work-style-step');
 
-function showStage(state) {
+function showStage({state,workStyleCompleted}) {
   document.body.dataset.stage = state;
-  const current = {profile:0,'external-disc':1,between:2,active:2,ready:2,submitted:3}[state];
+  workStyleStep.hidden = state!=='work-style' && !workStyleCompleted;
+  progress.classList.toggle('has-work-style',!workStyleStep.hidden);
+  const current = {profile:0,'external-disc':1,between:2,active:2,ready:2,'work-style':3,
+    submitted:workStyleCompleted?4:3}[state];
   progress.hidden = current === undefined || state === 'active';
   for (const [index, item] of [...progress.children].entries()) {
     item.classList.toggle('step-complete', index < current);
@@ -38,9 +42,37 @@ function enterFullscreen() {
   return document.documentElement.requestFullscreen?.().catch(()=>{});
 }
 
+function renderWorkStyle(questions) {
+  const title=el('h2','Work-style questionnaire',{tabindex:'-1'});
+  const form=el('form');
+  const submit=el('button','Submit assessment',{type:'submit'});
+  for (const {id,prompt,options} of questions) {
+    const field=el('fieldset');
+    field.append(el('legend',id+'. '+prompt));
+    options.forEach((option,index) => {
+      const label=el('label');
+      label.append(el('input',null,{type:'radio',name:'question-'+id,value:index,required:''}),
+        document.createTextNode(option));
+      field.append(label);
+    });
+    form.append(field);
+  }
+  form.append(submit);
+  form.addEventListener('submit',event=>{
+    event.preventDefault();
+    run(submit,async()=>{
+      const choices=new FormData(form);
+      const answers=questions.map(q=>Number(choices.get('question-'+q.id)));
+      render(await candidate('save-work-style',{answers}));
+    });
+  });
+  screen.append(title,el('p','Choose the option that better describes how you tend to work. There are no right or wrong answers. The hiring team will review your responses.'),form);
+  title.focus();
+}
+
 function render(data) {
   clearInterval(clock);
-  showStage(data.state);
+  showStage(data);
   const wasMonitored=activeMonitored;
   activeMonitored=data.state==='active' && data.monitored===true;
   hasFullscreen=activeMonitored && !!document.fullscreenElement;
@@ -51,6 +83,8 @@ function render(data) {
     screen.append(el('h2','Assessment submitted'),
       el('p','Thank you for completing your assessment. The Client First Capital hiring team has received your responses.'),
       el('p','Receipt ' + data.receipt,{class:'receipt'}));
+  } else if (data.state === 'work-style') {
+    renderWorkStyle(data.questions);
   } else if (data.state === 'ready') {
     screen.append(el('h2','Ready to submit'),el('p','All sections are complete. Submit to send your answers.'),
       button('Submit assessment',async () => render(await candidate('submit'))));

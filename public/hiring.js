@@ -80,7 +80,11 @@ export function hiringWorkflow({staff,field,form,replace,format,table,refreshHan
       const card=el('section',null,{class:'card'});
       card.append(el('h3',a.submitted?'Assessment submitted':a.revoked?'Invitation revoked':a.started?'Assessment in progress':'Invitation pending'),
         el('p',a.submitted?'Submitted '+format(a.submitted):'Invitation expires '+format(a.expires)));
-      if (a.score) card.append(el('p','Aptitude: '+a.score.correct+' / '+a.score.possible));
+      if (a.score) {
+        const percent=a.score.possible ? ' ('+(a.score.correct/a.score.possible).toLocaleString(undefined,
+          {style:'percent',maximumFractionDigits:1})+')' : '';
+        card.append(el('p','Aptitude: '+a.score.correct+' / '+a.score.possible+percent));
+      }
       if (a.profile) {
         const profile=el('details');
         profile.append(el('summary','Candidate information'));
@@ -99,6 +103,13 @@ export function hiringWorkflow({staff,field,form,replace,format,table,refreshHan
       if (a.disc) {
         card.append(el('p','Reported DISC scores: D '+a.disc.d+' · I '+a.disc.i+' · S '+a.disc.s+' · C '+a.disc.c),
           button('Download DISC screenshot',()=>download(id,a.id,'disc'),{class:'secondary'}));
+      }
+      if (a.workStyle) {
+        const {fox,hedgehog,total}=a.workStyle;
+        card.append(el('h4','Work-style questionnaire'),
+          el('p','Fox (breadth and adaptability): '+fox+' / '+total),
+          el('p','Hedgehog (depth and specialization): '+hedgehog+' / '+total),
+          el('p','Use these preferences as interview discussion points.'));
       }
       if (a.focusEvents && (a.focusEvents.tabHidden || a.focusEvents.fullscreenExit)) {
         card.append(el('p','Browser events: '+a.focusEvents.tabHidden+' tab hidden, '+a.focusEvents.fullscreenExit+
