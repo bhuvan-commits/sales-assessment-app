@@ -12,6 +12,26 @@ insert into auth.identities(user_id,provider,provider_id,identity_data) values
   '{"email":"assessment-workflow-next@clientfirst.capital","email_verified":true,"custom_claims":{"hd":"clientfirst.capital"}}');
 insert into assessment.google_initiators(email,assigned_role) values
  ('assessment-workflow-admin@clientfirst.capital','admin');
+-- Install a Careers fixture only when the environment has no linked Careers account.
+do $$
+declare hr_id uuid;
+begin
+ select linked_user_id into hr_id from assessment.google_initiators where email='careers@clientfirst.capital';
+ if hr_id is null then
+  select id into hr_id from auth.users where email='careers@clientfirst.capital';
+  if hr_id is null then
+   insert into auth.users(id,email,email_confirmed_at)
+   values(gen_random_uuid(),'careers@clientfirst.capital',now()) returning id into hr_id;
+   insert into auth.identities(user_id,provider,provider_id,identity_data) values
+   (hr_id,'google','assessment-workflow-hr',
+    '{"email":"careers@clientfirst.capital","email_verified":true,"custom_claims":{"hd":"clientfirst.capital"}}');
+  end if;
+  insert into assessment.google_initiators(email,assigned_role,linked_user_id) values
+   ('careers@clientfirst.capital','recruiter',hr_id)
+   on conflict(email) do update set linked_user_id=excluded.linked_user_id;
+ end if;
+end $$;
+
 do $$
 declare a uuid; v uuid; s uuid; q uuid; i int;
 begin
@@ -35,6 +55,7 @@ declare
  adm constant uuid:='d7e319bb-0005-4000-8000-000000000001';
  reviewer constant uuid:='d7e319bb-0005-4000-8000-000000000002';
  next_reviewer constant uuid:='d7e319bb-0005-4000-8000-000000000003';
+ hr constant uuid:=(select linked_user_id from assessment.google_initiators where email='careers@clientfirst.capital');
  g constant jsonb:='{"verified_auth_method":"google"}';
  invite constant text:=repeat('1',64);
  sess constant text:=repeat('2',64);
@@ -55,6 +76,7 @@ declare
  choices jsonb;
 begin
  assert public.assessment_staff(adm,'google_claim',g)->>'role'='admin';
+ assert public.assessment_staff(hr,'google_claim',g)->>'role'='recruiter';
  select av.id::text into v from assessment.assessment_versions av join assessment.assessments a on a.id=av.assessment_id
    where a.name='Banked hiring flow fixture';
  assert v is not null;
@@ -69,9 +91,11 @@ begin
  assert public.assessment_staff(adm,'job-assign-email',g||jsonb_build_object('application',app,
   'email','assessment-workflow-reviewer@clientfirst.capital'))->>'pending'='true';
  assert public.assessment_staff(reviewer,'google_claim',g)->'applications'->0->>'id'=app;
- assert public.assessment_staff(adm,'job-detail',g||jsonb_build_object('application',app))->>'canCommentAsHr'='true';
- assert public.assessment_staff(adm,'job-hr-comment',g||jsonb_build_object('application',app,'notes',E' \n '))->>'status'='400';
- assert public.assessment_staff(adm,'job-hr-comment',g||jsonb_build_object('application',app,'notes','HR phone screen'))->>'saved'='true';
+ assert public.assessment_staff(adm,'job-detail',g||jsonb_build_object('application',app))->>'canCommentAsHr'='false';
+ assert public.assessment_staff(hr,'job-detail',g||jsonb_build_object('application',app))->>'canCommentAsHr'='true';
+ assert public.assessment_staff(adm,'job-hr-comment',g||jsonb_build_object('application',app,'notes','Admin only'))->>'status'='403';
+ assert public.assessment_staff(hr,'job-hr-comment',g||jsonb_build_object('application',app,'notes',E' \n '))->>'status'='400';
+ assert public.assessment_staff(hr,'job-hr-comment',g||jsonb_build_object('application',app,'notes','HR phone screen'))->>'saved'='true';
  assert public.assessment_staff(adm,'job-detail',g||jsonb_build_object('application',app))->'hrComments'->0->>'notes'='HR phone screen';
  assert public.assessment_staff(reviewer,'job-hr-comment',g||jsonb_build_object('application',app,'notes','Not HR'))->>'status'='403';
  assert not (public.assessment_staff(reviewer,'job-detail',g||jsonb_build_object('application',app)) ? 'hrComments');
@@ -122,45 +146,46 @@ begin
  assert public.assessment_staff(reviewer,'job-file',g||jsonb_build_object('application',app,'attempt',receipt,'kind','disc'))->>'mime'='image/png';
  assert result->'attempts'->0->'disc'->>'d'='20';
  assert public.assessment_staff(adm,'job-file',g||jsonb_build_object('application',app,'attempt',receipt,'kind','disc'))->>'mime'='image/png';
- assert public.assessment_staff(adm,'job-feedback',g||jsonb_build_object('application',app,'attempt',receipt,
+ assert public.assessment_staff(hr,'job-feedback',g||jsonb_build_object('application',app,'attempt',receipt,
   'duty','hr','recommendation','yes','notes','Dummy HR feedback'))->>'saved'='true';
- assert public.assessment_staff(adm,'job-feedback',g||jsonb_build_object('application',app,'attempt',receipt,
+ assert public.assessment_staff(hr,'job-feedback',g||jsonb_build_object('application',app,'attempt',receipt,
   'duty','hr','recommendation','neutral','notes','Invalid HR recommendation'))->>'status'='403';
- assert jsonb_array_length(public.assessment_staff(adm,'job-handoffs',g)->'items')=0;
- assert public.assessment_staff(adm,'job-close',g||jsonb_build_object('application',app,'reason','Too early'))->>'status'='409';
+ assert jsonb_array_length(public.assessment_staff(hr,'job-handoffs',g)->'items')=0;
+ assert public.assessment_staff(hr,'job-close',g||jsonb_build_object('application',app,'reason','Too early'))->>'status'='409';
  feedback_body:=g||jsonb_build_object('application',app,'attempt',receipt,
   'duty','interviewer','recommendation','neutral','notes','Dummy interviewer feedback');
  assert public.assessment_staff(reviewer,'job-feedback',feedback_body||'{"recommendation":"invalid"}')->>'status'='403';
  assert public.assessment_staff(reviewer,'job-feedback',feedback_body)->>'returnedToHr'='true';
- assert public.assessment_staff(adm,'job-handoffs',g)->'items'->0->>'id'=app;
+ assert public.assessment_staff(hr,'job-handoffs',g)->'items'->0->>'id'=app;
  assert jsonb_array_length(public.assessment_staff(reviewer,'job-handoffs',g)->'items')=0;
  assert public.assessment_staff(reviewer,'job-close',g||jsonb_build_object('application',app,'reason','Unauthorized'))->>'status'='403';
  result:=public.assessment_staff(adm,'job-detail',g||jsonb_build_object('application',app));
  assert jsonb_array_length(result->'attempts'->0->'feedback')=2;
  assert result->'attempts'->0->'feedback' @> '[{"duty":"interviewer","recommendation":"neutral"}]';
  assert result->'attempts'->0->'disc'->>'d'='20';
- assert result->>'canClose'='true';
+ assert result->>'canClose'='false';
+ assert public.assessment_staff(hr,'job-detail',g||jsonb_build_object('application',app))->>'canClose'='true';
  assert public.assessment_staff(adm,'job-assign-email',g||jsonb_build_object('application',app,
   'email','assessment-workflow-reviewer@clientfirst.capital'))->>'id'=app;
- assert public.assessment_staff(adm,'job-handoffs',g)->'items'->0->>'id'=app;
+ assert public.assessment_staff(hr,'job-handoffs',g)->'items'->0->>'id'=app;
  assert public.assessment_staff(adm,'job-assign-email',g||jsonb_build_object('application',app,
   'email','assessment-workflow-next@clientfirst.capital'))->>'pending'='true';
- assert jsonb_array_length(public.assessment_staff(adm,'job-handoffs',g)->'items')=0;
+ assert jsonb_array_length(public.assessment_staff(hr,'job-handoffs',g)->'items')=0;
  result:=public.assessment_staff(reviewer,'job-feedback',feedback_body||'{"recommendation":"rejected","notes":"Updated existing feedback"}');
  assert result->>'saved'='true' and not (result ? 'returnedToHr');
  assert public.assessment_staff(reviewer,'job-detail',g||jsonb_build_object('application',app))->'attempts'->0->'feedback'
   @> '[{"duty":"interviewer","recommendation":"rejected"}]';
- assert jsonb_array_length(public.assessment_staff(adm,'job-handoffs',g)->'items')=0;
+ assert jsonb_array_length(public.assessment_staff(hr,'job-handoffs',g)->'items')=0;
  assert public.assessment_staff(next_reviewer,'google_claim',g)->'applications'->0->>'id'=app;
  assert public.assessment_staff(next_reviewer,'job-feedback',feedback_body||'{"recommendation":"approved","notes":"Second interviewer"}')->>'returnedToHr'='true';
  assert public.assessment_staff(next_reviewer,'job-detail',g||jsonb_build_object('application',app))->'attempts'->0->'feedback'
   @> '[{"duty":"interviewer","recommendation":"approved"}]';
- assert public.assessment_staff(adm,'job-handoffs',g)->'items'->0->>'id'=app;
- assert public.assessment_staff(adm,'job-close',g||jsonb_build_object('application',app,'reason','QA complete'))->>'closed'='true';
- assert jsonb_array_length(public.assessment_staff(adm,'job-handoffs',g)->'items')=0;
+ assert public.assessment_staff(hr,'job-handoffs',g)->'items'->0->>'id'=app;
+ assert public.assessment_staff(hr,'job-close',g||jsonb_build_object('application',app,'reason','QA complete'))->>'closed'='true';
+ assert jsonb_array_length(public.assessment_staff(hr,'job-handoffs',g)->'items')=0;
  assert public.assessment_staff(adm,'job-detail',g||jsonb_build_object('application',app))->>'closeReason'='QA complete';
- assert public.assessment_staff(adm,'job-detail',g||jsonb_build_object('application',app))->>'canCommentAsHr'='false';
- assert public.assessment_staff(adm,'job-hr-comment',g||jsonb_build_object('application',app,'notes','Closed'))->>'status'='409';
+ assert public.assessment_staff(hr,'job-detail',g||jsonb_build_object('application',app))->>'canCommentAsHr'='false';
+ assert public.assessment_staff(hr,'job-hr-comment',g||jsonb_build_object('application',app,'notes','Closed'))->>'status'='409';
  assert public.assessment_staff(next_reviewer,'job-feedback',feedback_body)->>'status'='409';
  assert public.assessment_staff(adm,'job-assign',g||jsonb_build_object('application',app,'reviewer',reviewer))->>'status'='409';
  assert public.assessment_staff(adm,'invite',g||jsonb_build_object('application',app,'token_hash',repeat('3',64)))->>'status'='409';
