@@ -13,7 +13,7 @@ const audienceActions = {
   candidate: new Set(['redeem','state','begin','answer','close','submit','upload','save-profile','save-disc','exam-event','save-work-style']),
   staff: new Set(['google-start','google-complete','logout','queue','versions','staff','create','draft','publish','audit',
     'detail','assign','invite','revoke','review','jobs','job-create','job-apply','job-detail',
-    'job-assign','job-feedback','job-file','panel-staff','job-versions','job-assign-email','job-handoffs','job-close'])
+    'job-assign','job-feedback','job-hr-comment','job-file','panel-staff','job-versions','job-assign-email','job-handoffs','job-close'])
 };
 
 function cookie(headers, key) {
@@ -72,6 +72,7 @@ function validate(audience, action, body) {
   if (action === 'create') return field('name') && field('role')
     && field('email') && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.email.trim());
   if (action === 'review') return field('rationale',1,5000) && ['advance','hold','decline'].includes(body.decision);
+  if (action === 'job-hr-comment') return field('notes',1,5000);
   if (action === 'draft') return field('name') && Array.isArray(body.sections)
     && body.sections.length >= 1 && body.sections.length <= 20;
   return true;

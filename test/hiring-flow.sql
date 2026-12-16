@@ -69,6 +69,12 @@ begin
  assert public.assessment_staff(adm,'job-assign-email',g||jsonb_build_object('application',app,
   'email','assessment-workflow-reviewer@clientfirst.capital'))->>'pending'='true';
  assert public.assessment_staff(reviewer,'google_claim',g)->'applications'->0->>'id'=app;
+ assert public.assessment_staff(adm,'job-detail',g||jsonb_build_object('application',app))->>'canCommentAsHr'='true';
+ assert public.assessment_staff(adm,'job-hr-comment',g||jsonb_build_object('application',app,'notes',E' \n '))->>'status'='400';
+ assert public.assessment_staff(adm,'job-hr-comment',g||jsonb_build_object('application',app,'notes','HR phone screen'))->>'saved'='true';
+ assert public.assessment_staff(adm,'job-detail',g||jsonb_build_object('application',app))->'hrComments'->0->>'notes'='HR phone screen';
+ assert public.assessment_staff(reviewer,'job-hr-comment',g||jsonb_build_object('application',app,'notes','Not HR'))->>'status'='403';
+ assert not (public.assessment_staff(reviewer,'job-detail',g||jsonb_build_object('application',app)) ? 'hrComments');
  result:=public.assessment_staff(adm,'invite',g||jsonb_build_object('application',app,'token_hash',invite));
  assert result->>'id' is not null;
  result:=public.assessment_candidate('redeem',invite,jsonb_build_object('session_hash',sess));
@@ -153,6 +159,8 @@ begin
  assert public.assessment_staff(adm,'job-close',g||jsonb_build_object('application',app,'reason','QA complete'))->>'closed'='true';
  assert jsonb_array_length(public.assessment_staff(adm,'job-handoffs',g)->'items')=0;
  assert public.assessment_staff(adm,'job-detail',g||jsonb_build_object('application',app))->>'closeReason'='QA complete';
+ assert public.assessment_staff(adm,'job-detail',g||jsonb_build_object('application',app))->>'canCommentAsHr'='false';
+ assert public.assessment_staff(adm,'job-hr-comment',g||jsonb_build_object('application',app,'notes','Closed'))->>'status'='409';
  assert public.assessment_staff(next_reviewer,'job-feedback',feedback_body)->>'status'='409';
  assert public.assessment_staff(adm,'job-assign',g||jsonb_build_object('application',app,'reviewer',reviewer))->>'status'='409';
  assert public.assessment_staff(adm,'invite',g||jsonb_build_object('application',app,'token_hash',repeat('3',64)))->>'status'='409';

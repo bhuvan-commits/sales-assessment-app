@@ -72,11 +72,25 @@ export function hiringWorkflow({staff,field,form,replace,format,table,refreshHan
       }));
     }
     const nodes=[intro];
+    const dutyLabel=duty=>duty==='hr'?(data.test?'Test HR':'HR'):'Interviewer';
     if (data.panel.length) nodes.push(table(['Team member','Duty'],data.panel.map(p=>[
-      p.email,p.duty==='hr'?'HR':'Interviewer'
+      p.email,dutyLabel(p.duty)
     ])));
     if (data.pendingInterviewers?.length) nodes.push(table(['Interviewer','Status'],
       data.pendingInterviewers.map(email=>[email,'Waiting for first Workspace sign-in'])));
+    if (data.hrComments?.length) {
+      const comments=el('section',null,{class:'card'});
+      comments.append(el('h3','HR comments'),table(['Author','Comment','Date'],
+        data.hrComments.map(comment=>[comment.email,comment.notes,format(comment.at)])));
+      nodes.push(comments);
+    }
+    if (data.canCommentAsHr) nodes.push(form(data.test?'Add test HR comment':'Add HR comment',[
+      field('Comment','notes','textarea')
+    ],'Post comment',async values=>{
+      await staff('job-hr-comment',{...values,application:id});
+      await detail(id);
+      notice.textContent='HR comment posted.';
+    }));
 
     for (const a of data.attempts) {
       const card=el('section',null,{class:'card'});
@@ -123,11 +137,11 @@ export function hiringWorkflow({staff,field,form,replace,format,table,refreshHan
         card.append(action);
       }
       if (a.feedback.length) card.append(table(['Reviewer','Role','Recommendation','Written feedback'],
-        a.feedback.map(f=>[f.email,f.duty==='hr'?'HR':'Interviewer',
+        a.feedback.map(f=>[f.email,dutyLabel(f.duty),
           f.duty==='hr' ? f.recommendation.toUpperCase()
             : interviewerRecommendations[legacyRecommendations[f.recommendation] ?? f.recommendation],f.notes])));
       if (a.submitted && !closed) {
-        for (const duty of data.duties) card.append(form(duty==='hr'?'HR feedback':'Interviewer feedback',[
+        for (const duty of data.duties) card.append(form(dutyLabel(duty)+' feedback',[
           field('Recommendation','recommendation','text',duty==='hr'
             ? [['','Select Yes or No'],['yes','Yes'],['no','No']]
             : [['','Select a recommendation'],...Object.entries(interviewerRecommendations)]),
